@@ -64,6 +64,55 @@ const readEnvValue = (file, key) => {
 const refOf = (url) => url?.match(/https:\/\/([a-z0-9]+)\.supabase\.co/)?.[1] ?? null;
 
 /**
+ * Prove the key is a secret key before using it, rather than checking that it
+ * is merely long.
+ *
+ * Supabase has two generations of keys. Legacy ones are JWTs carrying a `role`
+ * claim, so the role can be read straight out of the token -- which catches
+ * the single most common mistake, pasting the anon key, offline and by name
+ * instead of as a confusing permission error three tables in. Current ones are
+ * opaque `sb_secret_…` / `sb_publishable_…` strings, distinguishable by prefix.
+ *
+ * The role claim is read and may be printed; the key itself never is.
+ */
+function assertSecretKey(key) {
+  const wrong = (what, where) =>
+    fail(1, `SUPABASE_SERVICE_ROLE_KEY is ${what}.\n` +
+            '  The seeder needs a SECRET key: it bypasses RLS, and four tables\n' +
+            '  (player_ratings, squads, squad_members, bookings) have no INSERT\n' +
+            `  policy at any role, so a public key cannot seed them.\n  ${where}`);
+
+  const WHERE =
+    'Dashboard -> Project Settings -> API Keys. Use `sb_secret_…` from the main\n' +
+    '  tab, or `service_role` from the "Legacy API Keys" tab.';
+
+  if (key.startsWith('sb_publishable_')) wrong('a publishable (client-side) key', WHERE);
+  if (key.startsWith('sb_secret_')) return 'sb_secret';
+
+  // Legacy JWT: header.payload.signature, base64url.
+  const parts = key.split('.');
+  if (parts.length === 3 && key.startsWith('eyJ')) {
+    let role;
+    try {
+      role = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')).role;
+    } catch {
+      fail(1, 'SUPABASE_SERVICE_ROLE_KEY looks like a JWT but its payload could not\n' +
+              '  be decoded. Re-copy it — it is probably truncated.');
+    }
+    if (role === 'service_role') return 'legacy_jwt';
+    if (role === 'anon') wrong('the anon (public) key', WHERE);
+    wrong(`a JWT whose role is "${role ?? '(none)'}", not service_role`, WHERE);
+  }
+
+  if (key === 'PASTE_SERVICE_ROLE_KEY' || /^PASTE_/.test(key)) {
+    fail(1, 'SUPABASE_SERVICE_ROLE_KEY is still the placeholder.\n  ' + WHERE);
+  }
+
+  fail(1, `SUPABASE_SERVICE_ROLE_KEY is not a recognised Supabase key format.\n` +
+          '  Expected `sb_secret_…`, or a legacy service_role JWT starting `eyJ`.\n  ' + WHERE);
+}
+
+/**
  * Runs gates 1-3 (synchronous, env-only) and returns the config plus a
  * service-role client. Gate 4 needs the network -- see assertTarget().
  */
@@ -85,9 +134,7 @@ export function loadConfig() {
   }
   const targetRef = match[1];
 
-  if (key.length < 40) {
-    fail(1, `SUPABASE_SERVICE_ROLE_KEY looks too short (${key.length} chars).`);
-  }
+  assertSecretKey(key);
 
   // ---- GATE 2: explicit opt-in ---------------------------------------
   const confirmed = (process.env.SEED_CONFIRM_PROJECT_REF ?? '').trim();
