@@ -14,6 +14,27 @@ The order below is the real one.
 There is no Supabase CLI setup here — no `config.toml`, no generated types. SQL
 is applied by hand in the dashboard.
 
+## Bootstrapping a fresh project
+
+`schema_full.sql` is these 11 files concatenated in the apply order below, for
+pasting into a new project in one go. It is **generated** — regenerate it with
+`npm run gen:schema` after changing any numbered file, never hand-edit it. The
+table below stays the authoritative record of which file owns which function;
+`schema_full.sql` is derived from it.
+
+It is **not re-runnable**: `0000`'s `CREATE POLICY` statements have no
+`IF NOT EXISTS`, so a second run fails on the first duplicate policy. Fresh
+projects only.
+
+Enable the `pg_cron` extension **before** pasting it. Steps 9 and 11 call
+`cron.schedule(...)` at top level with no exception handler and will fail
+without it.
+
+`seed_helpers.sql` is a **test-project-only** companion holding
+`seed_unschedule_match_jobs()`, which the seeder needs because `cron.job` is not
+in a PostgREST-exposed schema. Never apply it to the live project. See
+`../scripts/FIXTURES.md`.
+
 ## Apply order
 
 Run these in order against a fresh project:
@@ -82,6 +103,20 @@ file's doc comment names its database counterpart.
 | `auto-resolve-stale-results` | `0 2 * * *` | `auto_resolve_results.sql` |
 | `cleanup-unconfirmed-matches` | `0 0 * * *` | `match_confirmation.sql` |
 | `notify-match-<uuid>` | one-shot per match, self-unscheduling | `match_confirmation.sql` |
+
+On a **test** project, unschedule the two nightly jobs. Both rewrite data
+overnight: auto-resolve flips `submitted`/`disputed` results to `confirmed`
+(which applies Elo and overwrites ratings), and cleanup cancels stale open
+matches — so seeded fixtures quietly change state between sessions.
+
+```sql
+SELECT cron.unschedule('auto-resolve-stale-results');
+SELECT cron.unschedule('cleanup-unconfirmed-matches');
+```
+
+The per-match jobs are keyed on names, not patterns, so clearing leftovers
+means looping — that is what `seed_helpers.sql`'s
+`seed_unschedule_match_jobs()` is for.
 
 ## Tests and simulations
 
