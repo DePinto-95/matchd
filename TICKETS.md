@@ -26,6 +26,20 @@ Priorities: **P1** = bug / broken behavior, **P2** = missing feature that blocks
 
 Each item names what specifically changed, so if something misbehaves you know where to look.
 
+**The seeded test project is now the fastest way to work through section C.**
+`npm run seed -- --reset` fills a separate project with a fixture for every
+branch below, with real logins for both sides of each two-sided flow — see
+`scripts/FIXTURES.md`. It also settles the `[RECONSTRUCTED]` question at the
+bottom of this ticket: applying `supabase/schema_full.sql` to a genuinely empty
+project is the only real test that the reconstructed sections of
+`0000_baseline_schema.sql` are complete. Anything the seeder trips over is
+schema drift to fix in the baseline, then regenerate with `npm run gen:schema`.
+
+Note the boundary check in section A now has a third expected hit:
+`scripts/seed/` is allowed a service_role key. It is outside `web/` and
+`shared/`, so the command in CLAUDE.md does not pick it up — but do not
+"fix" it if you widen the grep.
+
 #### A · Commands
 
 - [ ] `npm install` from the **repo root** (npm workspaces — not from `web/`)
@@ -266,3 +280,24 @@ The lifecycle documents `open → full → in_progress → completed/cancelled`,
 
 ### MD-28 · Venue accounts appear in player search
 "Find People" and invite search return `venue` profiles as if they were players (friend requests, match invites). Filter `account_type = 'player'` — or define what befriending a venue means.
+
+### MD-33 · `/venues/[id]` crashes when `venues.sports` is NULL
+**File:** `web/app/(app)/venues/[id]/page.tsx`
+The Sports block is gated on `venue.sports.length > 0` with no null guard, so a venue row with `sports = NULL` throws on render. `venues.sports` is nullable (`sport_type[]`, no NOT NULL, no default) and nothing in the app ever writes a venue row, so any row created by hand or by a seeder can hit this. The Amenities block two lines below *is* guarded (`venue.amenities && venue.amenities.length`), which is what makes it look like an oversight rather than a decision.
+**Fix:** guard it the same way as `amenities`. Reproducible with the `nullsports` fixture (`npm run seed -- --reset --include-breakers`).
+
+### MD-34 · A `blocked` friendship is invisible, so "Add Friend" hits a raw 23505
+**Files:** `shared/services/friendService.ts`, `shared/stores/friendStore.ts`
+`listAll` only ever queries `status = 'accepted'` and `status = 'pending'`, so a row with `status = 'blocked'` never reaches the client. `getRelation` therefore reports `FriendRelationKind.None`, the profile offers "Add Friend", and the INSERT violates `UNIQUE(requester_id, addressee_id)` — surfacing the bare Postgres message in a toast. Nothing in the UI can create a `blocked` row today, but the status is in the enum and the CHECK constraint, so it is reachable.
+**Fix:** either query `blocked` and add a `FriendRelationKind` for it (hiding the action), or map `23505` to a human message the way `reportService` does with `DUPLICATE_REPORT_CODE`. Reproducible with the `test_blocked` fixture.
+
+### MD-35 · The schema has no explicit indexes at all
+**File:** `supabase/migrations/0000_baseline_schema.sql`
+`grep -rn "CREATE INDEX" supabase/` returns nothing — only the implicit PK and UNIQUE indexes exist. The hot paths all filter on unindexed columns:
+- `match_participants.player_id` — `listMatchHistory` *and* `listConfirmedForCounting`, i.e. twice on every profile page view
+- `notifications.user_id` — every page load, via the Navbar
+- `matches.scheduled_at` — both feed queries
+- `match_ratings.rater_id` — `update_player_rating` runs two aggregates over it per inserted review, so review inserts are O(n²)
+
+At ~250 matches this is sluggish-but-usable; it will not stay that way. The rater one is the sharpest: seeding ~900 reviews means ~1,800 sequential scans over a growing table.
+**Fix:** add the four indexes as a numbered migration. Worth measuring first with `EXPLAIN ANALYZE` on the live project so the ticket carries real numbers.

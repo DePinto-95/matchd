@@ -275,6 +275,38 @@ git commit -m "feat: description of what was implemented"
 git push origin main
 ```
 
+## Test data
+
+There are **two Supabase projects**: the original one and a separate test
+project seeded with full-coverage fixtures. `web/` points at whichever one
+`web/.env.local` names, and that file is overwritten by a swap script rather
+than hand-edited.
+
+```bash
+npm run env:test              # point web/ at the test project (then restart next dev)
+npm run env:live              # point web/ back at the original
+npm run seed -- --reset       # wipe and reseed the test project (~3-6 min)
+npm run seed:down             # tear the test project down
+npm run gen:schema            # regenerate supabase/schema_full.sql
+```
+
+`scripts/FIXTURES.md` is the map: every test account, and which fixture reaches
+which screen. Fixture IDs appear in match titles (`[S08] …`), so any fixture can
+be found by typing its ID into `/discover`.
+
+Two rules:
+
+- **`scripts/seed/` is the only place in the repo allowed a service_role key** —
+  a third deliberate exception to the "only `shared/services/` touches
+  Supabase" boundary, alongside `web/proxy.ts` and
+  `web/app/auth/callback/route.ts`. It bypasses every RLS policy, so read
+  `scripts/seed/config.mjs` before touching how the target project is chosen.
+  `FORBIDDEN_REFS` there hard-blocks the original project and no flag overrides it.
+- **The seeder is not idempotent, by design.** It refuses a non-empty project
+  unless given `--reset`. Re-running without a wipe would be *less*
+  reproducible, because the rating triggers early-return on UPDATE — a second
+  pass silently stops moving `peer_rating` and applies no Elo.
+
 ## Environment Variables
 
 File: `web/.env.local` (git-ignored — never commit):
@@ -282,3 +314,13 @@ File: `web/.env.local` (git-ignored — never commit):
 NEXT_PUBLIC_SUPABASE_URL=your_supabase_project_url
 NEXT_PUBLIC_SUPABASE_ANON_KEY=your_supabase_anon_key
 ```
+
+The swap script keeps the two projects' values in `web/.env.target-live.local`
+and `web/.env.target-test.local` (both git-ignored) and copies the chosen one
+over `.env.local`. They are deliberately *not* named `.env.test.local` or
+`.env.production.local`, which Next.js auto-loads by `NODE_ENV`.
+
+The seeder's own credentials live in `scripts/.env.seed.local` (git-ignored by
+the root `.env*.local` rule): `SUPABASE_URL`,
+`SUPABASE_SERVICE_ROLE_KEY`, `SEED_CONFIRM_PROJECT_REF`, `SEED_PASSWORD`,
+`SEED_EMAIL_DOMAIN`, `SEED_REAL_EMAIL`.
