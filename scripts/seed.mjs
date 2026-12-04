@@ -2,31 +2,38 @@
 /**
  * MatchD test-data seeder.
  *
- *   npm run seed                  seed a fresh project (refuses a non-empty one)
- *   npm run seed -- --reset       wipe, then seed
+ *   npm run seed                  seed the target project
+ *   npm run seed -- --reset       remove the existing seed, then seed again
+ *   npm run seed:down             remove the seeded data, leave everything else
+ *   npm run seed:status           report what is currently seeded (read-only)
  *   npm run seed -- --dry-run     run the safety gates and print the plan only
- *   npm run seed:down             teardown only
  *
  * Flags:
- *   --reset              teardown first (required if the project has data)
- *   --teardown-only      teardown and stop (needs --force)
+ *   --reset              tear the existing seed down first
+ *   --teardown-only      tear down and stop (needs --force)
  *   --force              required by --teardown-only
+ *   --status             print the registry summary and exit, writing nothing
+ *   --sweep              rebuild the registry from email domain before tearing
+ *                        down, for a seed that crashed mid-run (needs --force)
  *   --include-breakers   also seed the fixtures that are EXPECTED TO BREAK
  *   --dry-run            gates + plan, no writes
  *
- * This is the one place in the repo allowed to hold a service_role key. It
- * bypasses every RLS policy, so read scripts/seed/config.mjs before changing
- * anything about how the target project is chosen.
+ * THE FIXTURES SHARE A PROJECT WITH DATA THAT MUST SURVIVE. Nothing here
+ * deletes by table; every removal is by id, from the seed_registry table.
+ * This is also the one place in the repo allowed to hold a service_role key,
+ * which bypasses every RLS policy -- read scripts/seed/config.mjs before
+ * changing anything about how the target project is chosen.
  */
 
-import { loadConfig, assertTarget, GateError } from './seed/config.mjs';
-import { teardown } from './seed/teardown.mjs';
+import { loadConfig, assertTarget, saveBaseline, GateError, SEED_TARGET_REF } from './seed/config.mjs';
+import { teardown, sweepRegistry } from './seed/teardown.mjs';
 import { buildUsers, buildVenues, buildSocial, buildMatches } from './seed/build-world.mjs';
 import {
   buildResults, buildReviews, finaliseMatches, calibrateRatings,
   buildBookings, buildNotifications,
 } from './seed/build-history.mjs';
-import { countAll, SeedError } from './seed/db.mjs';
+import { countAll, ALL_TABLES, SeedError } from './seed/db.mjs';
+import { summary as registrySummary, registeredCount } from './seed/registry.mjs';
 import {
   CAST, SCENARIOS, CALIBRATION, FILLER, FILLER_PLAYERS, VENUES,
   Status, Sport, MATCHES_TO_UNLOCK_RATING,
@@ -41,11 +48,14 @@ const opts = {
   reset: has('--reset'),
   teardownOnly: has('--teardown-only'),
   force: has('--force'),
+  status: has('--status'),
+  sweep: has('--sweep'),
   includeBreakers: has('--include-breakers'),
   dryRun: has('--dry-run'),
 };
 
-const unknown = argv.filter((a) => !/^--(reset|teardown-only|force|include-breakers|dry-run)$/.test(a));
+const KNOWN = /^--(reset|teardown-only|force|status|sweep|include-breakers|dry-run)$/;
+const unknown = argv.filter((a) => !KNOWN.test(a));
 if (unknown.length) {
   console.error(`Unknown argument(s): ${unknown.join(' ')}`);
   process.exit(1);
@@ -71,7 +81,7 @@ async function main() {
 
   console.log(`
 MatchD seeder
-  target project   ${cfg.targetRef}
+  target project   ${cfg.targetRef}  (the only ref config.mjs allows)
   email domain     @${cfg.emailDomain}
   shared password  ${cfg.password}
   real-email acct  ${cfg.realEmail ?? '(none — password reset will not be testable)'}
@@ -79,9 +89,30 @@ MatchD seeder
 
   for (const w of cfg.warnings) log.warn(w);
 
+  // ---- read-only status --------------------------------------------------
+  if (opts.status) {
+    const counts = await registrySummary(cfg.supabase);
+    const total = Object.values(counts).reduce((a, b) => a + b, 0);
+    console.log(`
+Seed registry
+${Object.entries(counts).map(([k, n]) => `  ${k.padEnd(22)} ${n}`).join('\n')}
+
+${total === 0
+  ? 'Nothing is seeded. `npm run seed` will add the fixtures.'
+  : 'Seeded data IS present. `npm run seed:down` removes exactly these rows\n' +
+    'and restores the two nightly cron jobs. Nothing else is touched.'}
+`);
+    return;
+  }
+
+  const removing = opts.reset || opts.teardownOnly;
+
   log.phase('0', 'preflight');
-  const before = await assertTarget(cfg, { allowNonEmpty: opts.reset || opts.teardownOnly });
-  log.ok(`gates passed — project holds ${before.profiles} profiles, ${before.matches} matches`);
+  const preflight = await assertTarget(cfg, { expectExistingSeed: removing });
+  const { registered } = preflight;
+  let baseline = preflight.baseline;
+  log.ok(`gates passed — target holds ${baseline.profiles} profiles, ${baseline.matches} matches`);
+  if (registered > 0) log.step(`${registered} registry rows from a previous seed`);
 
   const plannedMatches =
     SCENARIOS.filter((s) => !s.breaker || opts.includeBreakers).length +
@@ -95,21 +126,70 @@ Dry run — nothing was written.
                 ${VENUES.filter((v) => !v.breaker || opts.includeBreakers).length} venues
                 ~${plannedMatches} matches (plus played-count top-ups)
                 ${CALIBRATION.length} calibrated ratings
+
+  all of it recorded in seed_registry, removable with \`npm run seed:down\`
 `);
     return;
   }
 
-  if (opts.reset || opts.teardownOnly) {
+  // ---- teardown ----------------------------------------------------------
+  if (removing) {
     if (opts.teardownOnly && !opts.force) {
       throw new GateError('--teardown-only requires --force. It deletes every seeded row.');
     }
+    if (opts.sweep) {
+      if (!opts.force) {
+        throw new GateError('--sweep requires --force. It infers what to delete rather than reading it.');
+      }
+      log.phase('1a', 'sweep (rebuild registry from email domain)');
+      await sweepRegistry(cfg, log);
+    }
     log.phase('1', 'teardown');
     const summary = await teardown(cfg, log);
-    log.ok(`removed ${summary.authUsers} users, ${summary.avatarObjects} avatar objects`);
-    if (opts.teardownOnly) {
-      console.log(`\nTeardown complete in ${since()}. Project is empty.\n`);
-      return;
+    if (summary.empty) {
+      console.log(`\nNothing was seeded. Project untouched.\n`);
+      if (opts.teardownOnly) return;
+    } else {
+      log.ok(
+        `removed ${summary.authUsers} users, ${summary.matches} matches, ` +
+        `${summary.venues} venues, ${summary.avatarObjects} avatar objects`
+      );
+      if (opts.teardownOnly) {
+        console.log(`
+Teardown complete in ${since()}.
+  Your own data is intact — every pre-seed row count was re-checked.
+  Nightly cron jobs: ${summary.nightlyJobs}
+`);
+        return;
+      }
     }
+  }
+
+  // ---- seed --------------------------------------------------------------
+  // The baseline must be taken AFTER any teardown, not before. On --reset the
+  // preflight count still includes the previous seed's rows, and recording
+  // that would make the next teardown believe your own data had vanished.
+  if (removing) {
+    baseline = await countAll(cfg.supabase, ALL_TABLES);
+    log.step(`baseline after teardown: ${baseline.profiles} profiles, ${baseline.matches} matches`);
+  }
+
+  // Recorded before the first write, so teardown can prove afterwards that
+  // nothing which existed beforehand went missing.
+  await saveBaseline(cfg, baseline);
+
+  // The two nightly jobs rewrite seeded fixtures overnight: auto-resolve
+  // flips stale results to confirmed (firing Elo and overwriting the
+  // calibrated ratings) and cleanup cancels stale open matches. They are
+  // backed up into seed_registry and restored by teardown.
+  const { data: paused, error: pauseErr } = await cfg.supabase.rpc('seed_pause_nightly_jobs');
+  if (pauseErr) {
+    log.warn(
+      `could not pause the nightly cron jobs: ${pauseErr.message}\n` +
+      '    Seeded fixtures may change state overnight. Re-run --reset to restore them.'
+    );
+  } else {
+    log.step(`paused ${paused ?? 0} nightly cron job(s) — teardown puts them back`);
   }
 
   log.phase('2-4', 'users, profiles, avatars');
@@ -151,7 +231,7 @@ Dry run — nothing was written.
   const counts = await countAll(cfg.supabase);
   await verify(cfg, users, world, counts, opts, log);
 
-  report(cfg, counts, world, opts);
+  report(cfg, counts, world, baseline, opts);
 }
 
 // --- self-check -------------------------------------------------------------
@@ -226,6 +306,11 @@ async function verify(cfg, users, world, counts, opts, log) {
   check((played[Sport.Basketball] ?? 0) < MATCHES_TO_UNLOCK_RATING,
     `hero basketball still LOCKED (${played[Sport.Basketball] ?? 0} < ${MATCHES_TO_UNLOCK_RATING})`);
 
+  // Everything created must be removable. A seeded row that is not a delete
+  // root and does not cascade from one would be permanent.
+  const reg = await registeredCount(cfg.supabase);
+  check(reg > 0, `seed_registry recorded ${reg} delete roots`);
+
   if (failures.length) {
     throw new SeedError(
       `${failures.length} verification check(s) failed:\n` +
@@ -236,13 +321,16 @@ async function verify(cfg, users, world, counts, opts, log) {
 
 // --- final report -----------------------------------------------------------
 
-function report(cfg, counts, world, opts) {
-  const line = (k, v) => `  ${k.padEnd(22)} ${v}`;
+function report(cfg, counts, world, baseline, opts) {
+  const line = (k, v) => {
+    const added = v - (baseline[k] ?? 0);
+    return `  ${k.padEnd(22)} ${String(v).padStart(6)}   (+${added} seeded)`;
+  };
 
   console.log(`
 ── done ${'─'.repeat(52)} ${since()}
 
-Row counts
+Row counts (your pre-existing rows are included and untouched)
 ${Object.entries(counts).map(([t, n]) => line(t, n)).join('\n')}
 
 Log in at http://localhost:3000/auth/login
@@ -257,23 +345,31 @@ ${world.specs
   .map((s) => `  ${String(s.spec.id).padEnd(7)} /matches/${s.id}`)
   .join('\n')}
 
-Next
-  npm run env:test          point web/ at this project
-  (restart next dev)        Next.js reads env at process start
-${opts.includeBreakers ? '' : '  --include-breakers        also seed the EXPECTED TO BREAK fixtures\n'}  Enable Realtime now (Dashboard → Database → Replication) on
-  matches, match_participants, notifications, match_results.
-  Doing it before seeding would have fired ~${world.specs.length} events at any open tab.
+To remove all of this
+  npm run seed:down         deletes exactly the ${counts.matches - (baseline.matches ?? 0)} seeded matches and
+                            ${CAST.length + 126} seeded accounts by id, restores the nightly cron
+                            jobs, and re-checks that none of your own rows went
+                            missing. Your account and data are not touched.
+  npm run seed:status       show what is currently seeded without changing it
+${opts.includeBreakers ? '' : '  --include-breakers        also seed the EXPECTED TO BREAK fixtures\n'}
+Realtime: if you enable it (Dashboard → Database → Replication) do it now,
+after seeding — the finalise pass updated every seeded match and would
+otherwise have fired ~${world.specs.length} events at any open tab.
 `);
 }
 
 main().catch((err) => {
   if (err instanceof GateError) {
     console.error(`\nREFUSED: ${err.message}`);
+    console.error(`  (the only project this seeder may write to is ${SEED_TARGET_REF})\n`);
   } else if (err instanceof SeedError) {
     console.error(`\nSEED FAILED after ${since()}\n\n  ${err.message}\n`);
+    console.error('  Partial data may be present. `npm run seed:status` shows what was\n' +
+                  '  registered; `npm run seed:down` removes it.\n');
   } else {
     console.error(`\nSEED FAILED after ${since()}\n`);
     console.error(err);
+    console.error('\n  `npm run seed:status` shows what was registered before the failure.\n');
   }
   process.exit(1);
 });

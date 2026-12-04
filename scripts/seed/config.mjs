@@ -3,31 +3,46 @@
  *
  * The seeder holds a service_role key, which bypasses every RLS policy and
  * can delete every row in a project. Four gates run before the first write.
+ *
+ * The fixtures live in the SAME project the app normally uses, alongside data
+ * that must survive teardown. That changes the safety model completely:
+ *
+ *   - gate 3 is an ALLOWLIST, not a blocklist. Exactly one project ref, named
+ *     in version control, can ever be written to. The old blocklist protected
+ *     this project by refusing it; now that it is the target, "refuse one
+ *     project" is no longer enough -- it has to be "refuse all but one".
+ *   - gate 4 can no longer demand an empty project. It demands an empty
+ *     seed_registry instead: no seeded data already present. The distinction
+ *     between "your rows" and "seeded rows" is the registry, so without it
+ *     nothing can be safely removed later.
+ *   - a baseline row count is recorded before any write, so teardown can
+ *     prove afterwards that nothing of yours went missing.
  */
 
 import { createClient } from '@supabase/supabase-js';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ALL_TABLES, countAll } from './db.mjs';
+import { registryExists, registeredCount, registerPayload } from './registry.mjs';
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 /**
- * GATE 3 — the blocklist.
+ * GATE 3 -- the allowlist.
  *
- * This lives in version control on purpose. SEED_CONFIRM_PROJECT_REF (gate 2)
- * protects against a half-edited env file, but an env file can be edited to
- * anything; this array cannot be overridden by any flag or variable, so it is
- * the gate that actually protects the original project.
+ * The one and only project this seeder may write to. It lives in version
+ * control on purpose: SEED_CONFIRM_PROJECT_REF (gate 2) protects against a
+ * half-edited env file, but an env file can be edited to anything, whereas
+ * this cannot be overridden by any flag or variable.
  *
- * A project ref is not a credential — it is embedded in every client bundle
- * and visible in the browser's network tab — so committing it is safe.
+ * A project ref is not a credential -- it is embedded in every client bundle
+ * and visible in the browser's network tab -- so committing it is safe.
  *
- * Add a ref here the moment a project holds anything you would miss.
+ * Changing this line is the deliberate act of re-pointing the seeder, and it
+ * shows up in a diff. Do not read it from the environment.
  */
-export const FORBIDDEN_REFS = [
-  'lcbucyanumouzwskrthe', // the original MatchD project
-];
+export const SEED_TARGET_REF = 'lcbucyanumouzwskrthe';
 
 const URL_RE = /^https:\/\/([a-z0-9]{20})\.supabase\.co\/?$/;
 
@@ -49,8 +64,8 @@ const readEnvValue = (file, key) => {
 const refOf = (url) => url?.match(/https:\/\/([a-z0-9]+)\.supabase\.co/)?.[1] ?? null;
 
 /**
- * Runs gates 1–3 (synchronous, env-only) and returns the config plus a
- * service-role client. Gate 4 needs the network — see assertTarget().
+ * Runs gates 1-3 (synchronous, env-only) and returns the config plus a
+ * service-role client. Gate 4 needs the network -- see assertTarget().
  */
 export function loadConfig() {
   const url = (process.env.SUPABASE_URL ?? '').trim();
@@ -60,7 +75,7 @@ export function loadConfig() {
   if (!url || !key) {
     fail(1, 'SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must both be set.\n' +
             '  They come from scripts/.env.seed.local, loaded via\n' +
-            '  node --env-file=scripts/.env.seed.local — use `npm run seed`.');
+            '  node --env-file=scripts/.env.seed.local -- use `npm run seed`.');
   }
 
   const match = url.match(URL_RE);
@@ -77,7 +92,7 @@ export function loadConfig() {
   // ---- GATE 2: explicit opt-in ---------------------------------------
   const confirmed = (process.env.SEED_CONFIRM_PROJECT_REF ?? '').trim();
   if (!confirmed) {
-    fail(2, `SEED_CONFIRM_PROJECT_REF is not set.\n` +
+    fail(2, 'SEED_CONFIRM_PROJECT_REF is not set.\n' +
             `  Set it to the ref of the project you mean to seed: ${targetRef}`);
   }
   if (confirmed !== targetRef) {
@@ -86,11 +101,14 @@ export function loadConfig() {
             '  project, or pasted a new URL without updating the key.');
   }
 
-  // ---- GATE 3: blocklist ---------------------------------------------
-  if (FORBIDDEN_REFS.includes(targetRef)) {
-    fail(3, `project "${targetRef}" is on the blocklist in scripts/seed/config.mjs.\n` +
-            '  The seeder will never write to it. If this really is a throwaway\n' +
-            '  project, remove it from FORBIDDEN_REFS deliberately, in a commit.');
+  // ---- GATE 3: allowlist ---------------------------------------------
+  if (targetRef !== SEED_TARGET_REF) {
+    fail(3, `project "${targetRef}" is not the seed target.\n` +
+            `  scripts/seed/config.mjs allows exactly one: "${SEED_TARGET_REF}".\n` +
+            '  This seeder shares a project with data worth keeping and removes\n' +
+            '  rows by id from seed_registry, so it must never be aimed somewhere\n' +
+            '  else by an env-file edit. To re-point it, change SEED_TARGET_REF\n' +
+            '  deliberately, in a commit.');
   }
 
   // ---- soft check: where is the browser pointed? ----------------------
@@ -98,8 +116,9 @@ export function loadConfig() {
   const warnings = [];
   if (webRef && webRef !== targetRef) {
     warnings.push(
-      `web/.env.local points at ${webRef}, not ${targetRef} — you will not see this\n` +
-      '  data in the browser until you run `npm run env:test` and restart `next dev`.'
+      `web/.env.local points at ${webRef}, not ${targetRef} -- you will not see\n` +
+      '  this data in the browser. Point NEXT_PUBLIC_SUPABASE_URL at the target\n' +
+      '  and restart `next dev`.'
     );
   }
 
@@ -120,10 +139,13 @@ export function loadConfig() {
 }
 
 /**
- * GATE 4 — assertions against the live target. Cheap, and they fail in
+ * GATE 4 -- assertions against the live target. Cheap, and they fail in
  * second 1 rather than minute 3.
+ *
+ * `expectExistingSeed` is true for --reset and --teardown-only: those are the
+ * only modes where finding seeded data already present is correct.
  */
-export async function assertTarget(cfg, { allowNonEmpty }) {
+export async function assertTarget(cfg, { expectExistingSeed }) {
   // Is the key really service_role? Only an admin key can list users.
   const { error: adminErr } = await cfg.supabase.auth.admin.listUsers({ page: 1, perPage: 1 });
   if (adminErr) {
@@ -138,31 +160,46 @@ export async function assertTarget(cfg, { allowNonEmpty }) {
     fail(4, `could not list storage buckets: ${bucketErr.message}`);
   }
   if (!buckets.some((b) => b.id === 'avatars')) {
-    fail(4, 'the "avatars" storage bucket does not exist.\n' +
-            '  schema_full.sql creates it — has it been applied to this project?');
+    fail(4, 'the "avatars" storage bucket does not exist in this project.');
   }
 
-  // Is the project empty?
-  const counts = {};
-  for (const table of ['profiles', 'matches']) {
-    const { count, error } = await cfg.supabase
-      .from(table)
-      .select('*', { count: 'exact', head: true });
-    if (error) {
-      fail(4, `could not count ${table}: ${error.message}\n` +
-              '  Has schema_full.sql been applied to this project?');
-    }
-    counts[table] = count ?? 0;
+  // The registry is what makes the data removable. Without it, seeding would
+  // mix fixtures into real data with no way to tell them apart afterwards.
+  if (!(await registryExists(cfg.supabase))) {
+    fail(4, 'the seed_registry table does not exist.\n' +
+            '  Apply supabase/seed_registry.sql to this project first. Without it\n' +
+            '  the seeder cannot record what it created, which means the data\n' +
+            '  could never be removed again without guesswork.');
   }
 
-  const total = counts.profiles + counts.matches;
-  if (total > 0 && !allowNonEmpty) {
-    fail(4, `target project is not empty (${counts.profiles} profiles, ` +
-            `${counts.matches} matches).\n` +
-            '  Pass --reset to wipe and re-seed, or point at a fresh project.');
+  const registered = await registeredCount(cfg.supabase);
+
+  if (registered > 0 && !expectExistingSeed) {
+    fail(4, `seeded data is already present (${registered} registry rows).\n` +
+            '  Run `npm run seed:down` to remove it, or `npm run seed -- --reset`\n' +
+            '  to replace it. Seeding twice would double every fixture and leave\n' +
+            '  two generations of rows that only differ by timestamp.');
   }
 
-  return counts;
+  if (registered === 0 && expectExistingSeed) {
+    // Not fatal: --reset on a clean project is simply a seed.
+    cfg.warnings.push('no seeded data found to remove -- proceeding as a plain seed.');
+  }
+
+  // Row counts BEFORE any write, so teardown can prove nothing of yours was
+  // lost. Recorded in the database, not in memory: teardown usually runs in a
+  // different process, often days later.
+  const baseline = await countAll(cfg.supabase, ALL_TABLES);
+
+  return { registered, baseline };
+}
+
+/** Store the pre-seed row counts for teardown to check against. */
+export async function saveBaseline(cfg, baseline) {
+  await registerPayload(cfg.supabase, 'baseline', null, {
+    counts: baseline,
+    taken_at: new Date().toISOString(),
+  });
 }
 
 export { GateError };

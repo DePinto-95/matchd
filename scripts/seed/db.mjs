@@ -38,7 +38,7 @@ export function assertOk(error, context) {
   );
 }
 
-const chunked = (rows, size) => {
+export const chunked = (rows, size) => {
   const out = [];
   for (let i = 0; i < rows.length; i += size) out.push(rows.slice(i, i + size));
   return out;
@@ -78,10 +78,30 @@ export async function updateWhere(supabase, table, filters, patch) {
   assertOk(error, { op: 'update', table });
 }
 
-/** DELETE every row. PostgREST requires a filter, so use an always-true one. */
-export async function deleteAll(supabase, table) {
-  const { error } = await supabase.from(table).delete().not('id', 'is', null);
-  assertOk(error, { op: 'delete', table });
+// There is deliberately NO deleteAll(). The seeder shares its project with
+// data that must survive, so a "delete every row in this table" helper has no
+// safe caller here -- every removal goes through deleteIn() with ids read out
+// of seed_registry. Keeping the function out makes that structural rather
+// than a rule in a comment.
+
+/**
+ * DELETE ... WHERE id IN (...), chunked.
+ *
+ * This is how teardown removes seeded rows from a project that also holds
+ * rows to keep: never deleteAll, always an explicit id list out of
+ * seed_registry. Chunked at 200 so a failure names a small range, and so the
+ * URL stays well inside PostgREST's limit.
+ */
+export async function deleteIn(supabase, table, ids, { chunk = 200, onProgress } = {}) {
+  if (ids.length === 0) return 0;
+  let done = 0;
+  for (const [i, batch] of chunked(ids, chunk).entries()) {
+    const { error } = await supabase.from(table).delete().in('id', batch);
+    assertOk(error, { op: 'delete', table, chunk: i });
+    done += batch.length;
+    onProgress?.(done, ids.length);
+  }
+  return done;
 }
 
 export async function countRows(supabase, table) {
@@ -171,25 +191,33 @@ export async function uploadAvatar(supabase, userId, svg) {
   return data.publicUrl;
 }
 
-/** Remove every object in the avatars bucket (teardown). */
-export async function clearAvatars(supabase) {
-  const { data: folders, error } = await supabase.storage
-    .from('avatars')
-    .list('', { limit: 1000 });
-  assertOk(error, { op: 'storage.list', table: 'avatars' });
-
+/**
+ * Remove avatar objects belonging to the given users only.
+ *
+ * NOT the whole bucket. The seeder shares its project with a real account
+ * whose avatar lives in the same bucket, and storage objects have no foreign
+ * key to anything -- nothing would ever bring a wrongly deleted one back.
+ * Scoping by folder name is exact, because the folder name IS the user id.
+ *
+ * Listing each folder rather than trusting the recorded paths means this
+ * still works if an upload happened after the registry row was written.
+ */
+export async function removeAvatarsForUsers(supabase, userIds, { onProgress } = {}) {
   let removed = 0;
-  for (const folder of folders ?? []) {
-    if (folder.id !== null) continue; // a file at the root, not a user folder
+  let done = 0;
+  for (const userId of userIds) {
     const { data: files, error: listErr } = await supabase.storage
       .from('avatars')
-      .list(folder.name, { limit: 100 });
-    assertOk(listErr, { op: 'storage.list', table: `avatars/${folder.name}` });
-    const paths = (files ?? []).map((f) => `${folder.name}/${f.name}`);
-    if (paths.length === 0) continue;
-    const { error: rmErr } = await supabase.storage.from('avatars').remove(paths);
-    assertOk(rmErr, { op: 'storage.remove', table: 'avatars' });
-    removed += paths.length;
+      .list(userId, { limit: 100 });
+    // A user who never got an avatar has no folder; that is not an error.
+    assertOk(listErr, { op: 'storage.list', table: `avatars/${userId}` });
+    const paths = (files ?? []).map((f) => `${userId}/${f.name}`);
+    if (paths.length > 0) {
+      const { error: rmErr } = await supabase.storage.from('avatars').remove(paths);
+      assertOk(rmErr, { op: 'storage.remove', table: `avatars/${userId}` });
+      removed += paths.length;
+    }
+    onProgress?.(++done, userIds.length);
   }
   return removed;
 }

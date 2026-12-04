@@ -20,6 +20,7 @@ import {
   FIRST_NAMES, SURNAMES, CITIES, MATCH_TITLES, BIOS,
 } from './random.mjs';
 import { insertMany, mapLimit, avatarSvg, uploadAvatar } from './db.mjs';
+import { makeRegistrar, register } from './registry.mjs';
 
 /** now - 25h. Every match is inserted here and re-timed later. */
 export const ANCHOR_OFFSET_MIN = -25 * HOUR;
@@ -116,6 +117,11 @@ export async function buildUsers(cfg, log) {
   // per hour, and all but the first couple of accounts would fail.
   log.step(`creating ${specs.length} auth users (concurrency 5)`);
 
+  // Registered as they are created, not at the end of the phase: this is the
+  // slowest phase and the likeliest to die halfway, and an unregistered auth
+  // user is one that `npm run seed:down` would not know to remove.
+  const userReg = makeRegistrar(cfg.supabase, 'auth_user');
+
   const created = await mapLimit(
     specs,
     5,
@@ -134,10 +140,12 @@ export async function buildUsers(cfg, log) {
         }
         throw new Error(`createUser ${s.email}: ${error.message}`);
       }
+      await userReg.add(data.user.id);
       return { ...s, id: data.user.id };
     },
     { onProgress: (done, total) => log.progress(`  ${done}/${total} users`) }
   );
+  await userReg.flush();
 
   // ---- Phase 3: profiles --------------------------------------------------
   // account_type matters here: authStore.fetchProfile silently creates a
@@ -227,6 +235,7 @@ export async function buildVenues(cfg, users, opts, log) {
   }));
 
   const inserted = await insertMany(cfg.supabase, 'venues', rows, { chunk: 50, select: 'id,name' });
+  await register(cfg.supabase, 'venue', inserted.map((v) => v.id));
   const byKey = new Map();
   specs.forEach((v, i) => byKey.set(v.key, inserted[i].id));
   return byKey;
@@ -474,6 +483,10 @@ export async function buildMatches(cfg, users, venueIds, opts, log) {
     select: 'id',
   });
   specs.forEach((s, i) => { s.id = inserted[i].id; });
+  // Before match_teams and participants: everything downstream cascades from
+  // these ids, so registering them first makes the whole subtree removable
+  // even if a later phase fails.
+  await register(cfg.supabase, 'match', inserted.map((m) => m.id));
 
   // ---- the pg_cron canaries ---------------------------------------------
   // Inserted at a genuine future time, so schedule_match_notification really
@@ -507,6 +520,9 @@ export async function buildMatches(cfg, users, venueIds, opts, log) {
     });
   }
   const canaries = await insertMany(cfg.supabase, 'matches', canaryRows, { chunk: 10, select: 'id' });
+  // These are the only matches that really do get a pg_cron job, so missing
+  // them from the registry would leave a yearly job firing forever.
+  await register(cfg.supabase, 'match', canaries.map((c) => c.id));
   canaries.forEach((c, i) => {
     specs.push({
       kind: 'canary',
