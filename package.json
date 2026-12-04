@@ -5,5 +5,12 @@
     "web",
     "matchd",
     "shared"
-  ]
+  ],
+  "scripts": {
+    "env:test": "node scripts/use-env.mjs test",
+    "env:live": "node scripts/use-env.mjs live",
+    "gen:schema": "node scripts/gen-schema.mjs",
+    "seed": "node --env-file=scripts/.env.seed.local scripts/seed.mjs",
+    "seed:down": "node --env-file=scripts/.env.seed.local scripts/seed.mjs --teardown-only --force"
+  }
 }
