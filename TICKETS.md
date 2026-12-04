@@ -26,14 +26,17 @@ Priorities: **P1** = bug / broken behavior, **P2** = missing feature that blocks
 
 Each item names what specifically changed, so if something misbehaves you know where to look.
 
-**The seeded test project is now the fastest way to work through section C.**
-`npm run seed -- --reset` fills a separate project with a fixture for every
-branch below, with real logins for both sides of each two-sided flow — see
-`scripts/FIXTURES.md`. It also settles the `[RECONSTRUCTED]` question at the
-bottom of this ticket: applying `supabase/schema_full.sql` to a genuinely empty
-project is the only real test that the reconstructed sections of
-`0000_baseline_schema.sql` are complete. Anything the seeder trips over is
-schema drift to fix in the baseline, then regenerate with `npm run gen:schema`.
+**The seeded fixtures are now the fastest way to work through section C.**
+`npm run seed` adds a fixture for every branch below to the existing project,
+with real logins for both sides of each two-sided flow — see
+`scripts/FIXTURES.md`, and `npm run seed:down` removes all of it again without
+touching your own data.
+
+That does *not* settle the `[RECONSTRUCTED]` question at the bottom of this
+ticket, which still needs `supabase/schema_full.sql` applied to a genuinely
+empty project — the only real test that the reconstructed sections of
+`0000_baseline_schema.sql` are complete. Seeding an already-working project
+exercises the triggers and policies but cannot prove the DDL is reproducible.
 
 Note the boundary check in section A now has a third expected hit:
 `scripts/seed/` is allowed a service_role key. It is outside `web/` and

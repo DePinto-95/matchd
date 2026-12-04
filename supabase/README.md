@@ -30,10 +30,13 @@ Enable the `pg_cron` extension **before** pasting it. Steps 9 and 11 call
 `cron.schedule(...)` at top level with no exception handler and will fail
 without it.
 
-`seed_helpers.sql` is a **test-project-only** companion holding
-`seed_unschedule_match_jobs()`, which the seeder needs because `cron.job` is not
-in a PostgREST-exposed schema. Never apply it to the live project. See
-`../scripts/FIXTURES.md`.
+`seed_registry.sql` is a separate, additive file -- not part of the schema and
+not included in `schema_full.sql`. It creates the bookkeeping table and the
+three pg_cron helpers the test-data seeder needs, because `cron.job` is not in
+a PostgREST-exposed schema. It is safe to apply to a project holding real data:
+it adds one table and three functions and modifies nothing that exists. Apply
+it wherever you intend to seed fixtures. See `../scripts/FIXTURES.md` and the
+`matchd-test-data` skill.
 
 ## Apply order
 
@@ -104,8 +107,10 @@ file's doc comment names its database counterpart.
 | `cleanup-unconfirmed-matches` | `0 0 * * *` | `match_confirmation.sql` |
 | `notify-match-<uuid>` | one-shot per match, self-unscheduling | `match_confirmation.sql` |
 
-On a **test** project, unschedule the two nightly jobs. Both rewrite data
-overnight: auto-resolve flips `submitted`/`disputed` results to `confirmed`
+When seeded fixtures are present, the two nightly jobs must be paused -- the
+seeder does this for you via `seed_pause_nightly_jobs()` and teardown restores
+them, so do not unschedule them by hand in a project you also use normally.
+Both rewrite data overnight: auto-resolve flips `submitted`/`disputed` results to `confirmed`
 (which applies Elo and overwrites ratings), and cleanup cancels stale open
 matches — so seeded fixtures quietly change state between sessions.
 
@@ -115,8 +120,10 @@ SELECT cron.unschedule('cleanup-unconfirmed-matches');
 ```
 
 The per-match jobs are keyed on names, not patterns, so clearing leftovers
-means looping — that is what `seed_helpers.sql`'s
-`seed_unschedule_match_jobs()` is for.
+means looping — that is what `seed_registry.sql`'s
+`seed_unschedule_match_jobs(p_match_ids)` is for. It takes an explicit id list
+rather than matching `notify-match-%`, so that clearing a seeded match's job
+cannot also unschedule one belonging to a real match.
 
 ## Tests and simulations
 

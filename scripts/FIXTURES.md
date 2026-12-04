@@ -7,15 +7,58 @@ football` — so you can find any of them by typing the ID into `/discover`. The
 seeder also prints a `fixtureId → /matches/<uuid>` table when it finishes.
 
 ```bash
-npm run seed -- --reset              # wipe and reseed (~3-6 min)
-npm run seed -- --reset --include-breakers
-npm run env:test                     # point web/ at the test project
-# then restart `next dev`
+npm run seed:status                  # read-only: what is seeded right now
+npm run seed                         # add the fixtures (~3-6 min)
+npm run seed -- --reset              # remove the existing seed, then seed again
+npm run seed -- --include-breakers   # also seed the EXPECTED TO BREAK fixtures
+npm run seed:down                    # remove the seeded data, keep everything else
 ```
+
+No env switching: the fixtures go into **the same project the app already
+uses**, so they appear in the running dev server with no restart.
 
 Fixtures marked **EXPECTED TO BREAK** reproduce known bugs. They are excluded
 unless you pass `--include-breakers`. When one of them misbehaves, that is the
 point — it is not the seeder being wrong.
+
+---
+
+## Removing it all
+
+```bash
+npm run seed:down
+```
+
+Your own account and data are **not** touched. Every seeded row is deleted by
+id, read from the `seed_registry` table that `supabase/seed_registry.sql`
+creates — never by table. Teardown then re-counts all 14 tables and fails
+loudly if any row that existed before seeding has gone missing.
+
+Three things teardown reports that are worth reading:
+
+- **Your own matches that a seeded account joined.** Removing the seeded
+  participant fires `update_match_player_count`'s DELETE branch, which forces
+  `status = 'open'` unconditionally. Teardown snapshots those matches first and
+  restores their status at the end, so a `completed` match of yours stays
+  `completed`.
+- **Results a seeded account submitted on one of your matches.**
+  `match_results.submitted_by` is `NOT NULL` with no `ON DELETE` action, so
+  such a row blocks deleting the account. Teardown deletes those result rows
+  and names the matches. There is no way around it.
+- **The two nightly pg_cron jobs**, which are paused for the life of the seed
+  (`auto-resolve-stale-results` would otherwise flip stale results to
+  `confirmed` overnight, firing Elo and overwriting the calibrated ratings).
+  They are backed up into `seed_registry` and restored on teardown.
+
+### Recovering without a registry
+
+If `seed_registry` is dropped, or a seed crashes before recording itself,
+`npm run seed:sweep` re-identifies seeded accounts by email domain and
+re-registers their venues and matches before tearing down.
+
+Its blind spot is the deliberate `creator_id = NULL` fixture, which has no
+owner to trace. Sweep **reports** ownerless matches rather than deleting them —
+a title-pattern guess could match a match you created yourself.
 
 ---
 

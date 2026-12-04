@@ -277,35 +277,43 @@ git push origin main
 
 ## Test data
 
-There are **two Supabase projects**: the original one and a separate test
-project seeded with full-coverage fixtures. `web/` points at whichever one
-`web/.env.local` names, and that file is overwritten by a swap script rather
-than hand-edited.
+The seeded fixtures (~150 player accounts, 8 venue accounts, ~250 matches) live
+in **the same Supabase project the app normally uses**. There is no separate
+test project. Your own account and data sit alongside them and survive cleanup.
 
 ```bash
-npm run env:test              # point web/ at the test project (then restart next dev)
-npm run env:live              # point web/ back at the original
-npm run seed -- --reset       # wipe and reseed the test project (~3-6 min)
-npm run seed:down             # tear the test project down
+npm run seed:status           # read-only: what is seeded right now
+npm run seed                  # add the fixtures (~3-6 min)
+npm run seed -- --reset       # remove the existing seed, then seed again
+npm run seed:down             # remove the seeded data, keep everything else
 npm run gen:schema            # regenerate supabase/schema_full.sql
 ```
 
 `scripts/FIXTURES.md` is the map: every test account, and which fixture reaches
 which screen. Fixture IDs appear in match titles (`[S08] …`), so any fixture can
-be found by typing its ID into `/discover`.
+be found by typing its ID into `/discover`. The `matchd-test-data` skill in
+`.claude/skills/` carries the operational detail.
 
-Two rules:
+Three rules:
 
+- **Seeded rows are removed by id, from the `seed_registry` table — never by
+  table.** `supabase/seed_registry.sql` creates it; the seeder records every
+  delete root (auth user, match, venue) as it goes, and teardown deletes
+  exactly those, then re-counts every table to prove nothing that existed
+  before seeding went missing. `scripts/seed/db.mjs` has no `deleteAll()` on
+  purpose. Gate 4 refuses to seed if the registry table is absent, because
+  unrecorded fixtures could never be removed again.
 - **`scripts/seed/` is the only place in the repo allowed a service_role key** —
   a third deliberate exception to the "only `shared/services/` touches
   Supabase" boundary, alongside `web/proxy.ts` and
   `web/app/auth/callback/route.ts`. It bypasses every RLS policy, so read
   `scripts/seed/config.mjs` before touching how the target project is chosen.
-  `FORBIDDEN_REFS` there hard-blocks the original project and no flag overrides it.
-- **The seeder is not idempotent, by design.** It refuses a non-empty project
-  unless given `--reset`. Re-running without a wipe would be *less*
-  reproducible, because the rating triggers early-return on UPDATE — a second
-  pass silently stops moving `peer_rating` and applies no Elo.
+  `SEED_TARGET_REF` there is an allowlist of exactly one project ref, and no
+  flag or env var overrides it.
+- **The seeder is not idempotent, by design.** It refuses to run when a seed
+  is already present unless given `--reset`. Re-running over the same rows
+  would be *less* reproducible, because the rating triggers early-return on
+  UPDATE — a second pass silently stops moving `peer_rating` and applies no Elo.
 
 ## Environment Variables
 
@@ -314,11 +322,6 @@ File: `web/.env.local` (git-ignored — never commit):
 NEXT_PUBLIC_SUPABASE_URL=your_supabase_project_url
 NEXT_PUBLIC_SUPABASE_ANON_KEY=your_supabase_anon_key
 ```
-
-The swap script keeps the two projects' values in `web/.env.target-live.local`
-and `web/.env.target-test.local` (both git-ignored) and copies the chosen one
-over `.env.local`. They are deliberately *not* named `.env.test.local` or
-`.env.production.local`, which Next.js auto-loads by `NODE_ENV`.
 
 The seeder's own credentials live in `scripts/.env.seed.local` (git-ignored by
 the root `.env*.local` rule): `SUPABASE_URL`,
