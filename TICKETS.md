@@ -16,6 +16,10 @@ Priorities: **P1** = bug / broken behavior, **P2** = missing feature that blocks
 > (non-atomic squad-spot adjustments — every flow now goes through
 > `participantService`, so moving them into a single RPC is a contained change).
 
+> **Note (2026-12-05):** the first browser QA pass over MD-32 filed
+> **MD-36 – MD-60**. Fix these before starting new features. Start with
+> **MD-36** (realtime), because several others are made worse by it.
+
 ---
 
 ## P1 — Bugs
@@ -43,13 +47,19 @@ Note the boundary check in section A now has a third expected hit:
 `shared/`, so the command in CLAUDE.md does not pick it up — but do not
 "fix" it if you widen the grep.
 
+**2026-12-05 QA pass:**
+- §A and most of §C were run in headless Chromium by five parallel agents against the seeded fixtures.
+- Ticked items passed.
+- Failures link to their new ticket (MD-36 – MD-60).
+- Items still unticked were not testable by agents and need a human.
+
 #### A · Commands
 
-- [ ] `npm install` from the **repo root** (npm workspaces — not from `web/`)
-- [ ] `cd web && npx tsc --noEmit` — must be silent
-- [ ] `cd web && npm run build` — must say "Compiled successfully"
-- [ ] Boundary check returns **only** `web/proxy.ts` and `web/app/auth/callback/route.ts` — the command is in CLAUDE.md under "Frontend vs backend"
-- [ ] `cd web && npm run dev` starts with no console errors
+- [x] `npm install` from the **repo root** (npm workspaces — not from `web/`)
+- [x] `cd web && npx tsc --noEmit` — must be silent
+- [x] `cd web && npm run build` — must say "Compiled successfully"
+- [x] Boundary check returns **only** `web/proxy.ts` and `web/app/auth/callback/route.ts` — the command is in CLAUDE.md under "Frontend vs backend"
+- [x] `cd web && npm run dev` starts with no console errors
 
 #### B · Database
 
@@ -67,78 +77,78 @@ Note the boundary check in section A now has a third expected hit:
 #### C · Flows (needs two accounts)
 
 **Auth** — `authService` / `profileService` replaced the direct `supabase.auth` calls
-- [ ] Register; a `profiles` row appears with the right `account_type`
-- [ ] Log out, log back in
-- [ ] Forgot password → email link → set new password → redirected to login
+- [ ] Register; a `profiles` row appears with the right `account_type` — *needs a human with a real address: Supabase rejects `@seed.matchd.test` (MD-60)*
+- [x] Log out, log back in
+- [ ] Forgot password → email link → set new password → redirected to login — *needs a human (real inbox); the page UI and validation pass*
 - [ ] Click a reset link **while already logged in** — known bug MD-08, expected to fail. Confirm it is no worse than before.
 
 **Profile** — split into `features/profile/`, storage moved to `storageService`
-- [ ] Upload an avatar; it appears in the header *and* the Navbar
-- [ ] Remove the photo from the ⋮ menu; falls back to the default silhouette
-- [ ] Edit name / username / bio / location and save
-- [ ] Try a username that already exists — must say "Username already taken", not a generic failure
-- [ ] Reopen the edit modal; fields are repopulated from the saved profile *(the modal owns its own field state now, not the page)*
+- [x] Upload an avatar; it appears in the header *and* the Navbar — *but a re-upload stays stale for up to an hour: MD-47*
+- [x] Remove the photo from the ⋮ menu; falls back to the default silhouette
+- [x] Edit name / username / bio / location and save — *no validation and a long bio breaks the layout: MD-46, MD-54*
+- [x] Try a username that already exists — must say "Username already taken", not a generic failure — *a case variant gets through: MD-46*
+- [x] Reopen the edit modal; fields are repopulated from the saved profile *(the modal owns its own field state now, not the page)*
 
 **Create a match** — four step components, submit behind `matchService.createWithTeams`
-- [ ] Walk all four steps; progress dots and "Step N of 4" track correctly
-- [ ] Continue with no sport selected shows an error
-- [ ] Continue with empty title/location shows field errors
-- [ ] Step 3 rejects `31/02/2027`, a past date, and a date more than a year ahead
-- [ ] Step 4 rejects min rating greater than max rating
-- [ ] After creating, check Supabase for **all three**: the `matches` row, **both** `match_teams` rows, and your `match_participants` row. A partial result is MD-19/MD-20 territory.
-- [ ] The "⚡ Fill: 1 min test" button and the 1-minute duration appear in `npm run dev` and are **absent** from a production build (MD-09)
+- [x] Walk all four steps; progress dots and "Step N of 4" track correctly
+- [x] Continue with no sport selected shows an error
+- [x] Continue with empty title/location shows field errors
+- [x] Step 3 rejects `31/02/2027`, a past date, and a date more than a year ahead
+- [x] Step 4 rejects min rating greater than max rating — *Max Players isn't tied to team size: MD-49*
+- [x] After creating, check Supabase for **all three**: the `matches` row, **both** `match_teams` rows, and your `match_participants` row. A partial result is MD-19/MD-20 territory.
+- [ ] The "⚡ Fill: 1 min test" button and the 1-minute duration appear in `npm run dev` and are **absent** from a production build (MD-09) — *present in dev confirmed; the prod build was not browsed*
 
 **Join / leave with squad spots** — `participantService`, occupancy maths in `features/matches/lib/occupancy.ts`
-- [ ] Second account joins; counter and team slots update
-- [ ] Join while reserving extra spots on your own team; the count includes them
-- [ ] Use "+ Squad" to reserve spots on the **opponent** team as well
-- [ ] Reopen "+ Squad" — the steppers start from what you already hold, not from 1 *(the panel re-reads props each time it opens)*
-- [ ] Fill one team completely; the other account can no longer pick that side
-- [ ] Leave the match — **all** reserved spots release and `current_players` returns to the correct number (MD-01)
-- [ ] A full upcoming match vanishes from Home for non-participants but stays visible to players in it (MD-03)
+- [ ] Second account joins; counter and team slots update — **FAIL** *for the other open tab, which never updates: MD-36. The joiner's own view is correct.*
+- [x] Join while reserving extra spots on your own team; the count includes them
+- [x] Use "+ Squad" to reserve spots on the **opponent** team as well
+- [x] Reopen "+ Squad" — the steppers start from what you already hold, not from 1 *(the panel re-reads props each time it opens)*
+- [x] Fill one team completely; the other account can no longer pick that side — *unless their page is stale, which over-books: MD-43*
+- [x] Leave the match — **all** reserved spots release and `current_players` returns to the correct number (MD-01) — *page sometimes stays stale: MD-39*
+- [x] A full upcoming match vanishes from Home for non-participants but stays visible to players in it (MD-03)
 
 **Private matches**
-- [ ] Open one as a non-participant → "Enter Invite Code"
-- [ ] A wrong code is rejected; the correct one unlocks the join panel
-- [ ] Share to a friend, then join from the notification — the link carries `?code=`
+- [x] Open one as a non-participant → "Enter Invite Code"
+- [x] A wrong code is rejected; the correct one unlocks the join panel — *but the code is in the API response: MD-42*
+- [x] Share to a friend, then join from the notification — the link carries `?code=` — *Share on desktop drops the code: MD-51*
 
 **Friends** — `PlayerSearch` / `usePlayerSearch` / `useFriendActions` are now shared by two pages
-- [ ] Search on `/friends` → Find People **and** on `/friends/invite`; both must behave identically
-- [ ] Send a request; the other account's Navbar badge updates live
-- [ ] Accept, then remove the friend
-- [ ] Buttons show the right state per person: Add / Pending / Accept / Friends
-- [ ] Search a term containing `,` `(` `)` or an apostrophe — known bug MD-05, expect no results
+- [x] Search on `/friends` → Find People **and** on `/friends/invite`; both must behave identically
+- [ ] Send a request; the other account's Navbar badge updates live — **FAIL**: MD-36, MD-37
+- [x] Accept, then remove the friend — *the other side needs a reload (MD-36), and a just-sent request is missing from Sent (MD-52)*
+- [x] Buttons show the right state per person: Add / Pending / Accept / Friends
+- [x] Search a term containing `,` `(` `)` or an apostrophe — known bug MD-05, expect no results — *confirmed; `%` and `_` act as wildcards too: MD-48*
 
 **Notifications** — row extracted, routing is now a per-type table
-- [ ] Each type navigates correctly: friend request → `/friends`; match invite → the match; match completed → the match; "did it happen" → the match
-- [ ] A `result_disputed` notification does nothing on click — known bug MD-06
-- [ ] Mark read, mark unread, dismiss, Mark all read, Clear read, Clear all
+- [x] Each type navigates correctly: friend request → `/friends`; match invite → the match; match completed → the match; "did it happen" → the match
+- [x] A `result_disputed` notification does nothing on click — known bug MD-06
+- [x] Mark read, mark unread, dismiss, Mark all read, Clear read, Clear all — *hover-only on touch (MD-54), no confirmation on Clear all (MD-56)*
 
 **Past match: result and rating** — `MatchResultSection` and `features/rate/`
-- [ ] Creator sees "Did this match happen?" and can answer either way
-- [ ] Submit a result; the other account sees it and can Accept or Dispute
-- [ ] Dispute with a counter score; the first account can Accept or Reject
-- [ ] Rate players; scores save, and **reloading the page restores them** *(resume path moved to `ratingService.listSubmittedScores`)*
-- [ ] "Done" only enables once every assigned player is rated or skipped
-- [ ] Revisiting after Done shows "Ratings submitted"
-- [ ] Check `player_ratings` actually moved for a rated player
+- [x] Creator sees "Did this match happen?" and can answer either way — *afterwards the cancelled match is still rateable: MD-40*
+- [x] Submit a result; the other account sees it and can Accept or Dispute — *negative and decimal scores accepted: MD-45*
+- [x] Dispute with a counter score; the first account can Accept or Reject
+- [x] Rate players; scores save, and **reloading the page restores them** *(resume path moved to `ratingService.listSubmittedScores`)* — *skips are lost: MD-55*
+- [x] "Done" only enables once every assigned player is rated or skipped
+- [x] Revisiting after Done shows "Ratings submitted"
+- [x] Check `player_ratings` actually moved for a rated player — *but not when an existing review is updated: MD-44*
 
 **Confirm dialogs** (MD-23) — all three must show the styled modal, never a browser popup
-- [ ] Leave match
-- [ ] Cancel match, as creator
-- [ ] "No, it didn't" on the match-happened prompt
+- [x] Leave match
+- [x] Cancel match, as creator — *no loading state, failed once with a 500: MD-41*
+- [x] "No, it didn't" on the match-happened prompt
 
 **Feeds**
-- [ ] Home and Discover show the same matches for the same filters *(they share `MatchGrid` and `filterVisibleMatches` now)*
-- [ ] Sport filter chips work on both
-- [ ] The History toggle switches to past matches
-- [ ] Discover's text search matches title, location and venue name
-- [ ] A full match's card reads "Full" in red, not "0 spots" in orange (MD-31)
+- [x] Home and Discover show the same matches for the same filters *(they share `MatchGrid` and `filterVisibleMatches` now)*
+- [x] Sport filter chips work on both
+- [x] The History toggle switches to past matches — *a fast double-toggle shows past matches in the upcoming feed: MD-39*
+- [x] Discover's text search matches title, location and venue name
+- [ ] A full match's card reads "Full" in red, not "0 spots" in orange (MD-31) — *text is right, colour is amber: MD-59. Cards also ignore status: MD-50*
 
 **Venue account**
-- [ ] Log in as a `venue` account; `/venues/dashboard` loads
-- [ ] A `player` account is blocked from it
-- [ ] Confirm/decline a booking — needs a `bookings` row inserted by hand, since that table is empty and has no UI (MD-13)
+- [x] Log in as a `venue` account; `/venues/dashboard` loads
+- [x] A `player` account is blocked from it
+- [ ] Confirm/decline a booking — needs a `bookings` row inserted by hand, since that table is empty and has no UI (MD-13) — **FAIL**: shows success and changes nothing, MD-38
 
 #### D · Deliberately left broken
 
@@ -215,6 +225,123 @@ The match detail page rendered `match.status` and `match.current_players` direct
 **Files:** `web/components/layout/Navbar.tsx`, `web/hooks/useRealtime.ts`, `web/app/(app)/loading.tsx` (new), `web/components/ui/PageLoading.tsx` (new)
 Two compounding issues made in-app navigation feel broken: (1) every page under `app/(app)/` is a client component with no `loading.tsx`/pending-nav indicator anywhere, so clicks gave zero visual feedback while `proxy.ts`'s `getUser()` network round-trip and the route's RSC payload resolved — looked frozen, prompting reloads; (2) Navbar passed a new inline callback to `useNotificationRealtime` on every render, and Navbar re-renders on every route change (`usePathname`), so the notifications Realtime channel was torn down and resubscribed on every single navigation.
 **Fix:** added a shared `<PageLoading />` spinner and a `loading.tsx` on the `(app)` route group (covers all nested routes since none define a more specific one); memoized the Navbar's realtime callback with `useCallback` so the channel subscribes once.
+
+> **MD-36 – MD-53** were found by the 2026-12-05 browser QA pass (five Playwright agents against the seeded fixtures, see MD-32). Each cause is what the tester traced. Where the ticket says *suspected*, confirm it before fixing.
+
+### MD-36 · Realtime is rejected for `matches`, `match_participants` and `notifications`
+**Files:** `supabase/` (no publication setup anywhere), `shared/services/realtimeService.ts`
+When the channel joins, the Realtime server replies `Unable to subscribe to changes with given parameters. Please check Realtime is enabled…` for `notifications` and for the `matches` part of the `match:<id>` channel. That error takes down the whole match channel. `match_results` subscribes fine. Effects:
+- a join, leave or squad change never reaches other open tabs;
+- friend requests and match invites never arrive live;
+- the Navbar badge only changes on reload.
+
+`grep -rn supabase_realtime supabase/` returns nothing, so the publication was configured by hand in the dashboard, and only for `match_results`.
+**Fix:** add `matches`, `match_participants` and `notifications` to the `supabase_realtime` publication in a numbered migration (`ALTER PUBLICATION supabase_realtime ADD TABLE …`) so it is reproducible. Then re-test the live checks in MD-32. Several bugs below (MD-39, MD-43) are made worse by this one.
+
+### MD-37 · The Friends badge never updates live, even with realtime working
+**File:** `web/components/layout/Navbar.tsx` (`handleNewNotification`)
+The Navbar's realtime handler only refetches notifications. An incoming `friend_request` notification doesn't refresh `friendStore`, so `pendingInCount` only changes on mount or reload. MD-36 currently hides this.
+**Fix:** when the new notification's type is `friend_request` or `friend_accepted`, also call the friend store's fetch.
+
+### MD-38 · Venue booking Confirm/Decline shows success and changes nothing
+**Files:** `shared/services/venueService.ts:26`, `supabase/migrations/0000_baseline_schema.sql:370`
+`bookings` only has a SELECT RLS policy, so the venue owner's UPDATE matches 0 rows and returns no error. The service doesn't check the affected row count, so the toast says "Booking confirmed" and the row stays `pending` after reload.
+**Fix:** add an UPDATE policy letting the owner of the booking's venue change `status`, and make the service request the updated row (`.select()`) so that zero rows comes back as an error.
+
+### MD-39 · Out-of-order responses: the feed and the match page show stale data
+**Files:** `shared/stores/matchStore.ts` (`fetchMatches`), `web/features/matches/hooks/useMatchDetail.ts` (`loadMatch`)
+Neither guards against an older request resolving after a newer one:
+- **Feed:** on `/`, click History twice within about 0.2s. The feed shows "139 matches available", past matches included, until refresh (4 out of 4 attempts).
+- **Match page:** after Leave, the page kept showing "Leave Match" and the old count in 2 of 5 attempts. `loadMatch` runs both from the action and from realtime events.
+**Fix:** keep a request counter (or an `AbortController`) per fetch and drop any response that isn't the latest.
+
+### MD-40 · Cancelled, didn't-happen and in-progress matches stay actionable
+**Files:** `web/app/(app)/matches/[id]/page.tsx`, `web/features/matches/components/MatchActionBar.tsx`, `web/app/(app)/matches/[id]/rate/page.tsx`
+Repro and effects:
+- On a cancelled match (S06, or S16 after "It didn't happen"), "Report Result" and "Rate Players" still show, and `/rate` accepts ratings. The didn't-happen dialog itself promises "No ratings or result will be recorded."
+- `MatchResultSection` renders whenever `isPast && isParticipant`.
+- `canRate` never checks status, and the rate page checks neither status nor participation.
+- Non-creators on a cancelled match keep "+ Squad" and "Leave Match", and "+ Squad" still writes. Only the creator branch checks for cancelled.
+- An `in_progress` match (S04) still offers "+ Squad" and "Leave".
+- Before the creator answers "Did this match happen?", participants can already report a result and rate players.
+- Participants get no notification when a match is cancelled.
+
+**Fix:** derive one `matchPhase` (upcoming / live / awaiting confirmation / completed / cancelled) and gate every action on it. Add a server-side check for ratings and results (an RLS `WITH CHECK` or a trigger on match status), and send a `match_cancelled` notification. A new notification type means a new enum value plus a CHECK constraint update.
+
+### MD-41 · Cancel Match can fail silently, and confirm dialogs have no loading state
+**Files:** `web/features/matches/hooks/useMatchDetail.ts` (`cancelMatch`), `web/components/ui/ConfirmDialog.tsx`, `supabase/match_completion_notifications.sql` (`unschedule_on_cancel`)
+The first cancel attempt hung for about 18s and then the PATCH returned **500**. The match stayed open and no error toast appeared. Later attempts took 1–10s. The *suspected* cause is `cron.unschedule` inside the `unschedule_on_cancel` trigger under load or the statement timeout. Meanwhile:
+- the dialog's confirm button stays enabled, so it can be clicked twice;
+- Escape doesn't close any `ConfirmDialog`;
+- after a successful cancel the page doesn't redirect;
+- after "It didn't happen", the page still shows OPEN and the prompt stays clickable while the redirect is pending.
+
+**Fix:** give `ConfirmDialog` a `loading` prop (disable the button, show a spinner) and Escape handling, and surface the error (this overlaps MD-19). Investigate the 500 with the Postgres logs.
+
+### MD-42 · The private-match invite code is sent to every viewer
+**Files:** `shared/services/matchService.ts` (`getById` selects `*`), `web/features/matches/hooks/useMatchDetail.ts` (`verifyCode`)
+A non-invited player's match response includes `invite_code`, and the code check runs in the browser. Anyone can read the code in devtools and join.
+**Fix:** stop selecting `invite_code` for non-creators (a column-limited view, or a select list chosen by role), and verify the code in a `SECURITY DEFINER` RPC that performs the join.
+
+### MD-43 · Team capacity and rating gates are only enforced in the browser
+**Files:** `web/features/matches/hooks/useMatchDetail.ts` (`join`), `shared/services/participantService.ts`
+- **Over-booking:** On a padel 2v2, player C opens the join panel with Away at 0/2. Meanwhile player B fills Away. C's page doesn't update (MD-36) and C's join succeeds, so Away shows **3/2**. The check uses the participant list already loaded in the browser, and nothing in the DB enforces `team_size` or `max_players`.
+- **Rating gate:** `min_rating`/`max_rating` are only checked client-side, so a direct API insert bypasses them.
+- **Default rating:** a player with no rating row in a sport gets `DEFAULT_RATING` 2.0, so they pass any `max_rating` gate. That's why S23 lets the hero in.
+
+**Fix:** move join into an RPC that locks the match row and checks capacity and rating in one transaction. This is the same RPC that MD-20 asks for. Decide separately whether an unrated player should count as 2.0 against a `max_rating`.
+
+### MD-44 · Editing an existing review never moves the player's rating
+**Files:** `shared/services/ratingService.ts` (`submitScore`), `supabase/rating_weight_by_reviews.sql:64`
+`submitScore` upserts, and `update_player_rating` early-returns on UPDATE. On V01, a new score of 10 moved test_mate_b from 3.2 to 3.7. Changing test_mate_a's review from 6 to 10 with "Update" saved the score but left their rating at 3.7.
+**Fix:** either recompute on UPDATE (subtract the old contribution, add the new one) or make reviews immutable and remove "Update". Note: CLAUDE.md's seeding rules rely on the trigger early-returning on UPDATE, so check `scripts/seed/` before changing the trigger.
+
+### MD-45 · Score inputs accept negative and decimal values
+**File:** `web/features/matches/components/MatchResultSection.tsx` (`handleSubmit`, `handleDispute`)
+A dispute of Home `-1`, Away `2.5` was submitted and stored as `-1 – 2`, because `parseInt` truncates and `min="0"` isn't enforced. The other side was then offered "Away team wins" to accept.
+**Fix:** validate non-negative integers (Zod), and add `CHECK (home_score >= 0 AND away_score >= 0)` plus the same for the counter columns.
+
+### MD-46 · Usernames: case-variant duplicates and no validation in Edit Profile
+**Files:** `web/features/profile/components/EditProfileModal.tsx`, `profiles.username` unique constraint
+- `TEST_PLAYER` saves even though `test_player` exists, which makes impersonation possible.
+- Edit Profile has no Zod schema, so `ab` and `bad name!!` both save. Registration requires at least 3 characters, but neither form restricts the character set.
+
+**Fix:** a shared Zod username schema (3–20 chars, `[a-z0-9_]`, stored lower-case) used by register and edit, plus a unique index on `lower(username)`. Check for existing case-collisions before adding the index.
+
+### MD-47 · A re-uploaded avatar keeps showing the old image for up to an hour
+**Files:** `web/features/profile/hooks/useProfileActions.ts`, `shared/services/storageService.ts`
+The path is always `{uid}/avatar.{ext}` (upsert) and the public URL has no version, so the CDN keeps serving the cached file (`cf-cache-status: HIT, max-age=3600`). Upload red, then green: everyone still sees red.
+**Fix:** append `?v=<timestamp>` to the stored `avatar_url`, or upload to a unique filename and delete the old one.
+
+### MD-48 · Player search treats `%` and `_` as wildcards and has no ordering
+**File:** `shared/services/profileService.ts` (`search`)
+Searching `%` returns 20 arbitrary profiles, including real (non-seed) users, which lets anyone list accounts. `test_` matches `testStadium` too. There is no ORDER BY, so with the 20-row limit an exact match can be pushed out.
+**Fix:** escape `%`, `_` and `\` along with the MD-05 characters (one fix for both), require at least 2 characters, and order exact or prefix matches first.
+
+### MD-49 · Max Players isn't tied to team size
+**Files:** `web/features/create/components/StepSport.tsx`, `web/features/create/hooks/useCreateMatchForm.ts`
+Basketball 5v5 with Max Players 4: after B holds 3 spots the match reads FULL and drops out of the feed, while the Teams card still shows 6 open slots. In the other direction, Max Players has no upper bound, so a 5v5 with max 12 can never be full.
+**Fix:** derive `max_players = 2 × team_size` (or clamp it to that), and make the stepper reflect it.
+
+### MD-50 · Match cards ignore the match status
+**Files:** `web/features/matches/components/MatchCard.tsx`, `features/profile` Recent Matches
+In History and Recent Matches, completed matches (S05, S12) read "Open · N spots left", in-progress S04 reads "Open", and cancelled S06 reads "Full".
+**Fix:** check `status` (and `isMatchPast`) before the occupancy text, and show Completed, Cancelled or Live instead.
+
+### MD-51 · The creator can't see or share a private match's code on desktop
+**File:** `web/features/matches/hooks/useMatchDetail.ts` (`share`)
+The code is shown nowhere on the match page. Without `navigator.share` (desktop Chromium), Share copies the plain URL with no `?code=`, so the recipient hits the code gate with no code. "Send to friends" is the only route that works.
+**Fix:** show the code to the creator, and include `?code=` in the copied link.
+
+### MD-52 · A friend request you just sent doesn't appear under Requests → Sent
+**Files:** `shared/stores/friendStore.ts` (`sendRequest`), `web/features/friends/components/PendingRequests.tsx`
+`sendRequest` stores the inserted row without the joined profile, and `PendingRequests` skips rows that have no profile, so the new request only appears after a reload.
+**Fix:** return the row with the profile embedded (`.select('*, addressee:profiles(...)')`), or refetch after the insert.
+
+### MD-53 · Profile loading can spin forever, and a slow login gives no feedback
+**Files:** `web/hooks/useProfile.ts` (`fetchProfile`), `web/app/auth/login/page.tsx`
+`fetchProfile` has no `try/finally`, so a single failed or hung request leaves the page stuck in loading. `/players/<id>` stayed stuck for over 22s, with "?" as the navbar avatar. Login sat on its spinner for 40s+ during a Supabase 504. Once it showed a raw "Failed to fetch" toast instead.
+**Fix:** `try/finally` around the profile fetch, plus an error state with a retry. Put a timeout and a human-readable message on login. Both overlap MD-19.
 
 ---
 
@@ -304,3 +431,54 @@ The Sports block is gated on `venue.sports.length > 0` with no null guard, so a 
 
 At ~250 matches this is sluggish-but-usable; it will not stay that way. The rater one is the sharpest: seeding ~900 reviews means ~1,800 sequential scans over a growing table.
 **Fix:** add the four indexes as a numbered migration. Worth measuring first with `EXPLAIN ANALYZE` on the live project so the ticket carries real numbers.
+
+### MD-54 · Mobile layout breaks (390px) and touch-only gaps
+- `/notifications` is 418px wide: the header row doesn't wrap, "Mark all read" wraps onto 3 lines and "Clear all" is cut off (`app/(app)/notifications/page.tsx`).
+- `/matches/[id]/rate` is 422px wide: the Skip button overflows the card (`features/rate/components/RatePlayerRow.tsx`).
+- A long unbroken bio (e.g. a pasted URL) makes `/profile` 15,765px wide. `ProfileHeaderCard.tsx` has no `break-words`, and bio, name and location have no length limits.
+- "Mark as unread" and "Dismiss" on a notification are `opacity-0 group-hover:opacity-100`, so they can't be reached on touch screens (`NotificationRow.tsx`).
+- "Leave Match" wraps onto two lines, and held-slot names truncate to "test_…".
+
+### MD-55 · Rate page: Skip has no feedback and is lost on reload
+**Files:** `features/rate/components/RatePlayerRow.tsx`, `features/rate/hooks/useRateMatch.ts`
+After Skip the row looks unchanged. The only sign is "Done" appearing once everyone is rated or skipped. Skips are kept only in the page, so a reload brings back every skipped player and hides Done again. Clearing a score field also stores `NaN` (`parseFloat('')`), which logs React "Received NaN for the value attribute" errors.
+**Fix:** a visible "Skipped · Undo" state, persisted skips (a nullable-score review row or a local draft), and treat an empty field as `null`.
+
+### MD-56 · Destructive actions without confirmation, and a lying "copied" toast
+- "Clear all" notifications deletes everything on one click with no undo. "Remove friend" does the same, and clicking "Pending" on a profile silently cancels the request. Use `ConfirmDialog`.
+- `/friends/invite` toasts "Invite link copied!" even when `clipboard.writeText` rejects: it is neither awaited nor caught. On plain http over a LAN address `navigator.clipboard` is undefined and it throws a TypeError.
+
+### MD-57 · Venue accounts get the player experience
+Related to MD-13 and MD-28.
+- **Player-only pages and actions:** the home page is the player feed with "New Match", `/create` is open to venues, and the venue profile shows "Friends / Invite Friends".
+- **Hard to reach:** the dashboard is only in the avatar dropdown, a venue has no link to its own public page, and venue pages are only reachable through a match with a venue (Seaside Padel can't be reached at all).
+- **Missing booking details:** bookings don't show their linked match or their notes.
+- **Wrong message while loading:** the dashboard flashes "only accessible to venue accounts" to venue owners while the profile loads.
+
+### MD-58 · `.single()` where zero rows is normal → 406 errors in the console
+`ratingService.getForSport` (every join by a player unrated in that sport) and `venueService.getIdByOwner` (players, and venue accounts with no venue, called twice per dashboard load) use `.single()`. The fallbacks work, but every call logs an HTTP 406. Switch both to `.maybeSingle()`, and skip `getIdByOwner` for non-venue accounts.
+
+### MD-59 · UI wording and polish (from the 2026-12-05 QA pass)
+- "Full" badges are amber (`warning`), not red as MD-31 intended (`MatchCard.tsx`, `MatchHero.tsx`). The COMPLETED badge is red, the same as CANCELLED.
+- The V02 page reads "Reviews close 7days after the match": the space is lost in the JSX (`rate/page.tsx:24`). The profile says "1 confirmed wins". Price renders "7.5 EUR" instead of "7.50" (`formatPrice`).
+- Home says "0 matches available" while the cards are still loading.
+- An abandoned result is titled "Result disputed", even for the user who rejected the counter. Result cards never say which side (Home or Away) you're on.
+- The cancel confirm puts "Cancel" next to "Cancel match". Rename the dismiss button to "Keep match".
+- The join button reads a disabled "Join ..." until a side is picked. The rating refusal only appears after clicking Join; show it up front.
+- Held slots show the holder's username with a generic avatar, so a full team reads "test_mate_a" five times. `TeamSlots` uses DB order, not always Home first.
+- Notifications: a re-sent friend request leaves duplicate rows, sharing the same match twice creates two identical invites, and friend-request rows stay after the request is handled. Only a dispute notifies the other team; submit, confirm and reject don't.
+- The avatar fallback differs: an initial in the Navbar, a person icon on the profile.
+- `test_newbie`'s profile shows only the header card, with no empty-state prompts (no "join your first match", etc.).
+
+### MD-60 · Test-data tooling and docs drift
+- **`npm run seed:sweep` fails** with `listUsers: Database error finding users` (GoTrue). It failed twice on 2026-12-05. Teardown worked only after the three QA-created matches were registered by hand. Until this is fixed, anything created through the UI by a seeded account is orphaned by `seed:down` (`creator_id` → NULL). Either fix the sweep, or have teardown also register matches whose `creator_id` is a registered user before deleting users. The second is more robust.
+- **Registration can't be tested with fixtures:** Supabase rejects `@seed.matchd.test` addresses as invalid, then rate-limits sign-ups (429).
+- **`scripts/FIXTURES.md` drift:**
+  - S09 shows occupancy 7/4, not 9.
+  - S13 derives 8, not 9.
+  - S08's "Rooftop basketball" is mini football and S09's "Early birds 8v8" is padel 2v2.
+  - S23 doesn't refuse the hero, who has no tennis rating (see MD-43).
+  - S03, S08 and S09 can't be found by ID in `/discover`, because full matches are hidden from non-participants.
+  - S22 only admits the hero while his 5v5 rating stays at 4 or above.
+  - The hero's basketball count becomes 4/5 once S04 ends.
+- **CLAUDE.md** describes a "Levels" card on `/profile` that no longer exists. Only the header, RatingsCard and RecentMatches render.
