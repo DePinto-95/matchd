@@ -4,7 +4,8 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useState, useEffect, useCallback } from 'react';
 import { Home, Search, Plus, Bell, User, LogOut, Menu, X, Zap, Users } from 'lucide-react';
-import { AccountType } from '@matchd/shared/enums';
+import { AccountType, NotificationType } from '@matchd/shared/enums';
+import type { Notification } from '@matchd/shared/types';
 import { useAuthStore } from '@/stores/authStore';
 import { useNotificationStore } from '@/stores/notificationStore';
 import { useFriendStore } from '@/stores/friendStore';
@@ -18,6 +19,11 @@ const navLinks = [
   { href: '/create', label: 'Create', icon: Plus },
   { href: '/notifications', label: 'Notifications', icon: Bell },
 ];
+
+const FRIEND_NOTIFICATION_TYPES = new Set<NotificationType>([
+  NotificationType.FriendRequest,
+  NotificationType.FriendAccepted,
+]);
 
 export function Navbar() {
   const pathname = usePathname();
@@ -36,9 +42,17 @@ export function Navbar() {
     }
   }, [profile?.id, fetchNotifications, fetchFriends]);
 
-  const handleNewNotification = useCallback(() => {
-    if (profile?.id) fetchNotifications(profile.id);
-  }, [profile?.id, fetchNotifications]);
+  // Friend requests and accepts arrive as notifications, so they are also the
+  // signal to refresh the Friends badge (pendingInCount) and the friend lists.
+  // Declines and cancels send no notification, so those still need a reload.
+  const handleNewNotification = useCallback(
+    (notification: Notification) => {
+      if (!profile?.id) return;
+      fetchNotifications(profile.id);
+      if (FRIEND_NOTIFICATION_TYPES.has(notification.type)) fetchFriends(profile.id);
+    },
+    [profile?.id, fetchNotifications, fetchFriends]
+  );
 
   useNotificationRealtime(profile?.id ?? '', handleNewNotification);
 

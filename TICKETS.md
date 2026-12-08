@@ -239,12 +239,14 @@ When the channel joins, the Realtime server replies `Unable to subscribe to chan
 - the Navbar badge only changes on reload.
 
 `grep -rn supabase_realtime supabase/` returns nothing, so the publication was configured by hand in the dashboard, and only for `match_results`.
+**Status:** migration written (`supabase/migrations/0002_realtime_publication.sql`), **waiting to be applied** in the SQL editor. Mark ✅ once `realtime_probe` shows all four tables subscribed.
 **Fix:** add `matches`, `match_participants` and `notifications` to the `supabase_realtime` publication in a numbered migration (`ALTER PUBLICATION supabase_realtime ADD TABLE …`) so it is reproducible. Then re-test the live checks in MD-32. Several bugs below (MD-39, MD-43) are made worse by this one.
 
-### MD-37 · The Friends badge never updates live, even with realtime working
+### MD-37 · The Friends badge never updates live, even with realtime working — ✅ Fixed
 **File:** `web/components/layout/Navbar.tsx` (`handleNewNotification`)
 The Navbar's realtime handler only refetches notifications. An incoming `friend_request` notification doesn't refresh `friendStore`, so `pendingInCount` only changes on mount or reload. MD-36 currently hides this.
 **Fix:** when the new notification's type is `friend_request` or `friend_accepted`, also call the friend store's fetch.
+**Done:** `subscribeToNotifications` now passes the inserted row, and the Navbar refetches friends for those two types. Declines and cancels send no notification, so the other side still needs a reload for those.
 
 ### MD-38 · Venue booking Confirm/Decline shows success and changes nothing
 **Files:** `shared/services/venueService.ts:26`, `supabase/migrations/0000_baseline_schema.sql:370`

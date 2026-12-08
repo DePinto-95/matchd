@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { MatchResult } from '../types';
+import { MatchResult, Notification } from '../types';
 
 /** Every subscribe returns its own teardown, so callers never touch channels. */
 type Unsubscribe = () => void;
@@ -42,7 +42,10 @@ export const createRealtimeService = (supabase: SupabaseClient) => ({
    * Subscribe to this ONCE per session - the Navbar owns it. Subscribing again
    * from a page makes Supabase throw a duplicate-channel error.
    */
-  subscribeToNotifications: (userId: string, onInsert: () => void): Unsubscribe => {
+  subscribeToNotifications: (
+    userId: string,
+    onInsert: (notification: Notification) => void
+  ): Unsubscribe => {
     const channel = supabase
       .channel(`notifications:${userId}`)
       .on(
@@ -53,7 +56,7 @@ export const createRealtimeService = (supabase: SupabaseClient) => ({
           table: 'notifications',
           filter: `user_id=eq.${userId}`,
         },
-        onInsert
+        (payload) => onInsert(payload.new as Notification)
       )
       .subscribe();
 

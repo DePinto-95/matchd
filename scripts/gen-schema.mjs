@@ -32,6 +32,7 @@ const APPLY_ORDER = [
   ['auto_resolve_results.sql', 'disputed_at, stamp_disputed_at, nightly auto_resolve_stale_results'],
   ['match_completion_notifications.sql', 'notify_match_completion + per-match scheduling, unschedule_on_cancel'],
   ['match_confirmation.sql', 'confirmation_sent_at, send_match_confirmation_check, handle_match_completion, nightly cleanup. Supersedes the scheduling trigger above'],
+  ['migrations/0002_realtime_publication.sql', 'Adds the four subscribed tables to the supabase_realtime publication (MD-36)'],
 ];
 
 const BANNER = `-- =====================================================================

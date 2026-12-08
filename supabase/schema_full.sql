@@ -5,7 +5,7 @@
 --  Regenerate with:  node scripts/gen-schema.mjs
 --
 --  WHAT THIS IS
---  A concatenation of the 11 SQL files in supabase/, in the order
+--  A concatenation of the 12 SQL files in supabase/, in the order
 --  documented in supabase/README.md. That order is NOT filename order --
 --  applying the folder alphabetically would install OLDER versions of
 --  update_player_rating and update_elo_rating over the current ones.
@@ -55,12 +55,14 @@
 --       notify_match_completion + per-match scheduling, unschedule_on_cancel
 --   11. match_confirmation.sql
 --       confirmation_sent_at, send_match_confirmation_check, handle_match_completion, nightly cleanup. Supersedes the scheduling trigger above
+--   12. migrations/0002_realtime_publication.sql
+--       Adds the four subscribed tables to the supabase_realtime publication (MD-36)
 -- =====================================================================
 
 
 
 -- #####################################################################
--- #   1/11  migrations/0000_baseline_schema.sql
+-- #   1/12  migrations/0000_baseline_schema.sql
 -- #  Enums, 13 tables, RLS, storage, the participant-count trigger, adjust_match_player_count
 -- #####################################################################
 
@@ -593,7 +595,7 @@ $$ LANGUAGE plpgsql SECURITY DEFINER;
 
 
 -- #####################################################################
--- #   2/11  migrations/0001_constrain_enum_columns.sql
+-- #   2/12  migrations/0001_constrain_enum_columns.sql
 -- #  CHECK constraints mirroring shared/enums onto the five TEXT columns
 -- #####################################################################
 
@@ -744,7 +746,7 @@ ALTER TABLE user_reports VALIDATE CONSTRAINT user_reports_reason_check;
 
 
 -- #####################################################################
--- #   3/11  rating_migration.sql
+-- #   3/12  rating_migration.sql
 -- #  match_results + RLS; elo_rating/peer_rating/elo_applied; first EMA rating logic
 -- #####################################################################
 
@@ -1083,7 +1085,7 @@ CREATE TRIGGER update_elo_rating
 
 
 -- #####################################################################
--- #   4/11  rating_precision.sql
+-- #   4/12  rating_precision.sql
 -- #  Widens the three rating columns to NUMERIC(5,3)
 -- #####################################################################
 
@@ -1113,7 +1115,7 @@ UPDATE player_ratings
 
 
 -- #####################################################################
--- #   5/11  rating_hardening.sql
+-- #   5/12  rating_hardening.sql
 -- #  Upward boost cap and rater-credibility weighting
 -- #####################################################################
 
@@ -1224,7 +1226,7 @@ $$;
 
 
 -- #####################################################################
--- #   6/11  elo_trigger_fix.sql
+-- #   6/12  elo_trigger_fix.sql
 -- #  Creates the update_elo_rating TRIGGER (the body is replaced by the next file)
 -- #####################################################################
 
@@ -1391,7 +1393,7 @@ CREATE TRIGGER update_elo_rating
 
 
 -- #####################################################################
--- #   7/11  rating_weight_by_reviews.sql
+-- #   7/12  rating_weight_by_reviews.sql
 -- #  AUTHORITATIVE update_player_rating and update_elo_rating bodies
 -- #####################################################################
 
@@ -1687,7 +1689,7 @@ UPDATE player_ratings
 
 
 -- #####################################################################
--- #   8/11  review_deadline.sql
+-- #   8/12  review_deadline.sql
 -- #  enforce_review_deadline — reviews close 7 days after kickoff
 -- #####################################################################
 
@@ -1739,7 +1741,7 @@ CREATE TRIGGER enforce_review_deadline
 
 
 -- #####################################################################
--- #   9/11  auto_resolve_results.sql
+-- #   9/12  auto_resolve_results.sql
 -- #  disputed_at, stamp_disputed_at, nightly auto_resolve_stale_results
 -- #####################################################################
 
@@ -1832,7 +1834,7 @@ SELECT cron.schedule(
 
 
 -- #####################################################################
--- #  10/11  match_completion_notifications.sql
+-- #  10/12  match_completion_notifications.sql
 -- #  notify_match_completion + per-match scheduling, unschedule_on_cancel
 -- #####################################################################
 
@@ -1967,7 +1969,7 @@ CREATE TRIGGER unschedule_on_cancel
 
 
 -- #####################################################################
--- #  11/11  match_confirmation.sql
+-- #  11/12  match_confirmation.sql
 -- #  confirmation_sent_at, send_match_confirmation_check, handle_match_completion, nightly cleanup. Supersedes the scheduling trigger above
 -- #####################################################################
 
@@ -2130,6 +2132,69 @@ SELECT cron.schedule(
 );
 
 
+-- #####################################################################
+-- #  12/12  migrations/0002_realtime_publication.sql
+-- #  Adds the four subscribed tables to the supabase_realtime publication (MD-36)
+-- #####################################################################
+
 -- =====================================================================
---  End of generated schema. 11 files, 2005 source lines.
+--  0002_realtime_publication.sql  (MD-36)
+-- =====================================================================
+--
+--  Adds every table the app subscribes to into the supabase_realtime
+--  publication. Until now this was toggled by hand in the dashboard, and
+--  only match_results had been switched on -- so the Realtime server
+--  rejected the other channels with "Unable to subscribe to changes with
+--  given parameters", and no live update worked except match results.
+--
+--  Each table here must match a postgres_changes subscription in
+--  shared/services/realtimeService.ts:
+--
+--    matches             subscribeToMatch        UPDATE  id=eq.<match>
+--    match_participants  subscribeToMatch        *       match_id=eq.<match>
+--    notifications       subscribeToNotifications INSERT user_id=eq.<user>
+--    match_results       subscribeToMatchResult  INSERT/UPDATE match_id=eq.<match>
+--
+--  Realtime cannot filter DELETE events, so a participant leaving does not
+--  reach subscribeToMatch through match_participants. It does arrive through
+--  matches: update_match_player_count rewrites current_players on DELETE,
+--  which is an UPDATE on the subscribed match row.
+--
+--  Realtime still applies RLS: a subscriber only receives rows its SELECT
+--  policy allows, so adding notifications here does not leak anyone's rows.
+--
+--  Safe to re-run, and safe on a project holding real data: it only adds
+--  tables that are missing from the publication and changes no data.
+-- =====================================================================
+
+DO $$
+DECLARE
+  t TEXT;
+BEGIN
+  -- Supabase creates the publication on every project; this covers a
+  -- self-hosted or reset one where it is missing.
+  IF NOT EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
+    CREATE PUBLICATION supabase_realtime;
+  END IF;
+
+  FOREACH t IN ARRAY ARRAY['matches', 'match_participants', 'notifications', 'match_results']
+  LOOP
+    IF NOT EXISTS (
+      SELECT 1 FROM pg_publication_tables
+      WHERE pubname = 'supabase_realtime' AND schemaname = 'public' AND tablename = t
+    ) THEN
+      EXECUTE format('ALTER PUBLICATION supabase_realtime ADD TABLE public.%I', t);
+      RAISE NOTICE 'added public.% to supabase_realtime', t;
+    END IF;
+  END LOOP;
+END $$;
+
+-- Verify: should list all four tables.
+--   SELECT tablename FROM pg_publication_tables
+--   WHERE pubname = 'supabase_realtime' AND schemaname = 'public'
+--   ORDER BY tablename;
+
+
+-- =====================================================================
+--  End of generated schema. 12 files, 2062 source lines.
 -- =====================================================================

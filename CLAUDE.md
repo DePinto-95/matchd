@@ -136,7 +136,9 @@ All four are 3-8 line wrappers that inject the browser Supabase client (and `son
 ### Realtime
 Channels are opened by `shared/services/realtimeService.ts` (each subscribe returns its own teardown); `hooks/useRealtime.ts` is the React wrapper:
 - `useMatchRealtime(matchId, onUpdate)` — subscribes to `match_participants` and `matches` changes
-- `useNotificationRealtime(userId, onNew)` — subscribes to `notifications` INSERT events. **Only call this once per session** — it lives in the Navbar. Do NOT also call it from individual pages or Supabase will throw a duplicate channel error.
+- `useNotificationRealtime(userId, onNew)` — subscribes to `notifications` INSERT events and passes the new row, so the Navbar also refreshes the friend store on `friend_request`/`friend_accepted`. **Only call this once per session** — it lives in the Navbar. Do NOT also call it from individual pages or Supabase will throw a duplicate channel error.
+
+**Every table you subscribe to must be in the `supabase_realtime` publication** (`supabase/migrations/0002_realtime_publication.sql`). If a table is missing, the channel still reports `SUBSCRIBED`, then a `system` message says "Unable to subscribe to changes" and no events ever arrive. This failure is silent in the UI (MD-36). Adding a subscription means adding its table to that migration.
 
 ### Forms
 React Hook Form + Zod for all forms. The create wizard's schema is in `features/create/lib/schema.ts`; Zod enums take the TS enum object directly (`z.enum(AccountType)`).
