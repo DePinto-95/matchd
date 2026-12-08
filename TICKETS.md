@@ -17,7 +17,7 @@ Priorities: **P1** = bug / broken behavior, **P2** = missing feature that blocks
 > `participantService`, so moving them into a single RPC is a contained change).
 
 > **Note (2026-12-05):** the first browser QA pass over MD-32 filed
-> **MD-36 – MD-60**. Fix these before starting new features. Start with
+> **MD-36 – MD-60**, plus the 🔍 suspected **MD-61 – MD-63** for what it could not reach. Fix these before starting new features. Start with
 > **MD-36** (realtime), because several others are made worse by it.
 
 ---
@@ -63,6 +63,9 @@ Note the boundary check in section A now has a third expected hit:
 
 #### B · Database
 
+Still open after the QA pass, which could not touch SQL. Tracked as **MD-63**.
+
+
 - [x] Run the five `SELECT DISTINCT` queries at the top of `supabase/migrations/0001_constrain_enum_columns.sql` — *done 2026-10-28: `match_participants.status` = confirmed, `friendships.status` = accepted, `bookings` empty, `notifications.type` = match_happened_check / rate_players / match_completed. All allowed, nothing blocking.*
 - [ ] `SELECT DISTINCT reason FROM user_reports;` — the one query not yet run. If it errors with "relation does not exist", the table must be created from the baseline **before** applying `0001`, because `0001` alters it. Check with `SELECT to_regclass('public.user_reports');` — null means missing.
 - [ ] Apply `supabase/migrations/0001_constrain_enum_columns.sql` in the SQL editor. **Do not run `0000_baseline_schema.sql`** — it builds a schema from scratch and these tables already exist.
@@ -77,9 +80,9 @@ Note the boundary check in section A now has a third expected hit:
 #### C · Flows (needs two accounts)
 
 **Auth** — `authService` / `profileService` replaced the direct `supabase.auth` calls
-- [ ] Register; a `profiles` row appears with the right `account_type` — *needs a human with a real address: Supabase rejects `@seed.matchd.test` (MD-60)*
+- [ ] Register; a `profiles` row appears with the right `account_type` — *needs a human with a real address: **MD-61***
 - [x] Log out, log back in
-- [ ] Forgot password → email link → set new password → redirected to login — *needs a human (real inbox); the page UI and validation pass*
+- [ ] Forgot password → email link → set new password → redirected to login — *needs a human (real inbox): **MD-62***
 - [ ] Click a reset link **while already logged in** — known bug MD-08, expected to fail. Confirm it is no worse than before.
 
 **Profile** — split into `features/profile/`, storage moved to `storageService`
@@ -96,7 +99,7 @@ Note the boundary check in section A now has a third expected hit:
 - [x] Step 3 rejects `31/02/2027`, a past date, and a date more than a year ahead
 - [x] Step 4 rejects min rating greater than max rating — *Max Players isn't tied to team size: MD-49*
 - [x] After creating, check Supabase for **all three**: the `matches` row, **both** `match_teams` rows, and your `match_participants` row. A partial result is MD-19/MD-20 territory.
-- [ ] The "⚡ Fill: 1 min test" button and the 1-minute duration appear in `npm run dev` and are **absent** from a production build (MD-09) — *present in dev confirmed; the prod build was not browsed*
+- [x] The "⚡ Fill: 1 min test" button and the 1-minute duration appear in `npm run dev` and are **absent** from a production build (MD-09) — *present in dev; absent from every shipped `.next/static` chunk (the string only survives in a server source map)*
 
 **Join / leave with squad spots** — `participantService`, occupancy maths in `features/matches/lib/occupancy.ts`
 - [ ] Second account joins; counter and team slots update — **FAIL** *for the other open tab, which never updates: MD-36. The joiner's own view is correct.*
@@ -342,6 +345,38 @@ The code is shown nowhere on the match page. Without `navigator.share` (desktop 
 **Files:** `web/hooks/useProfile.ts` (`fetchProfile`), `web/app/auth/login/page.tsx`
 `fetchProfile` has no `try/finally`, so a single failed or hung request leaves the page stuck in loading. `/players/<id>` stayed stuck for over 22s, with "?" as the navbar avatar. Login sat on its spinner for 40s+ during a Supabase 504. Once it showed a raw "Failed to fetch" toast instead.
 **Fix:** `try/finally` around the profile fetch, plus an error state with a retry. Put a timeout and a human-readable message on login. Both overlap MD-19.
+
+> **MD-61 – MD-63 are 🔍 suspected:** the remaining MD-32 checklist items that nobody could exercise in the QA pass. Each is *likely* broken, based on the code and the known tickets, but unconfirmed. Run the repro first: either it confirms the bug and becomes a normal ticket, or the ticket gets closed.
+
+### MD-61 · 🔍 Suspected · Registration with a real email address
+**Files:** `web/app/auth/register/page.tsx`, `shared/services/authService.ts`, `shared/services/profileService.ts`
+Never run since the restructure. Agents couldn't test it, because Supabase rejects `@seed.matchd.test` and then rate-limits sign-ups (MD-60). Expected to show:
+- MD-07: the profile upsert failure is swallowed, and an email-confirmation sign-up is told "Account created!" and then bounced to login;
+- MD-46: no username format validation.
+
+**Repro:** register a `player` and a `venue` with real addresses (a `+alias` of your own works). Check:
+- the `profiles` row and its `account_type`;
+- what the user sees when email confirmation is on;
+- a duplicate username;
+- a duplicate email.
+
+### MD-62 · 🔍 Suspected · Password reset, end to end
+**Files:** `web/app/auth/forgot-password/page.tsx`, `web/app/auth/callback/route.ts`, `web/app/auth/reset-password/page.tsx`, `web/proxy.ts`
+The QA pass only checked the forgot-password page's UI and validation. It never sent an email. Not run since the restructure moved `supabase.auth` into `authService`. MD-08 (a reset link clicked while logged in) is expected to fail.
+**Repro:** as `test_reset` (the one seeded account with a real inbox), or your own account: request a reset, then click the link while logged out. The new password should save, and you should be signed out and land on login. Then repeat while logged in to confirm MD-08 is no worse.
+
+### MD-63 · 🔍 Suspected · The live schema doesn't match `0000_baseline_schema.sql`
+**Files:** `supabase/migrations/0000_baseline_schema.sql`, `supabase/migrations/0001_constrain_enum_columns.sql`
+MD-32 §B is still open:
+- `SELECT DISTINCT reason FROM user_reports` was never run;
+- `0001` (the CHECK constraints) is not confirmed applied;
+- the `[RECONSTRUCTED]` sections were never diffed against the live project.
+
+The QA pass found two real gaps that point at reconstruction drift:
+- `bookings` has no UPDATE policy (MD-38);
+- no file sets up the Realtime publication (MD-36).
+
+**Repro:** run the §B queries, then `supabase db dump --schema public -f live_schema.sql` and diff it against the baseline. Fix whichever side is wrong and remove the markers.
 
 ---
 
