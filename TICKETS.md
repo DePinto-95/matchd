@@ -3,6 +3,8 @@
 Generated from a full code review of `web/` (pages, stores, hooks, components, Supabase SQL) on 2026-07-18.
 Priorities: **P1** = bug / broken behavior, **P2** = missing feature that blocks a real flow, **P3** = improvement / cleanup.
 
+**Closing a ticket:** when it is fixed, strike through its heading (`### ~~MD-xx · title~~ — ✅ Fixed`) and add a **Done:** line. Don't delete it. Struck tickets are still waiting for the owner to verify them, and are removed only after that.
+
 > **Note (2026-10-28):** `web/` was restructured — feature folders under
 > `web/features/`, a data-access layer in `shared/services/`, one enum per file
 > in `shared/enums/`, and the schema captured into `supabase/migrations/`. File
@@ -158,22 +160,22 @@ Still open after the QA pass, which could not touch SQL. Tracked as **MD-63**.
 Not regressions from the restructure. These are tracked and were intentionally not fixed inside refactor commits, to keep those commits reviewable: **MD-05** (search filter), **MD-06** (disputed notification click), **MD-07** (registration error handling), **MD-08** (reset link while logged in), **MD-11** (cancelled matches in Recent Matches), **MD-19** (swallowed errors), **MD-20** (non-atomic spot updates), **MD-24** (result channel always subscribes).
 
 
-### MD-01 · Leaving a match doesn't release opponent-side reserved spots — ✅ Fixed
+### ~~MD-01 · Leaving a match doesn't release opponent-side reserved spots~~ — ✅ Fixed
 **File:** `web/app/(app)/matches/[id]/page.tsx` (`handleLeave`)
 The leave flow calls `adjust_match_player_count` with `-extra_spots` only. If the player also reserved spots on the opponent team (`extra_spots_opponent`), those stay counted in `current_players` forever, so the match shows phantom players and can wrongly stay/become `full`. CLAUDE.md documents the correct behavior: release `-(extra_spots + extra_spots_opponent)`.
 **Fix:** `handleLeave` now sums `extra_spots + extra_spots_opponent` and passes the negative total to the RPC.
 
-### MD-02 · Join capacity check ignores held ("reserved") spots — teams can be overbooked — ✅ Fixed
+### ~~MD-02 · Join capacity check ignores held ("reserved") spots — teams can be overbooked~~ — ✅ Fixed
 **File:** `web/app/(app)/matches/[id]/page.tsx` (`handleJoin`, join panel)
 `handleJoin` counted team occupancy as the number of participant *rows* (`currentOnTeam`), and the join panel's `homeCount`/`awayCount`/`homeOpen`/`awayOpen` did the same. Neither included `extra_spots` or opponent-side `extra_spots_opponent` holds, so a team of 5 with 2 players + 3 held spots still showed 3 open slots and accepted new joins, overbooking the team.
 **Fix:** extracted the squad panel's occupancy math into a shared `getTeamOccupancy(teamId, otherTeamId)` helper (own team's `1 + extra_spots` per row, plus `extra_spots_opponent` held by the other team's rows) and used it for `homeCount`/`awayCount` (join panel display) and the `handleJoin` capacity check.
 
-### MD-03 · Full matches disappear from the home feed — ✅ Fixed
+### ~~MD-03 · Full matches disappear from the home feed~~ — ✅ Fixed
 **Files:** `web/stores/matchStore.ts` (`fetchMatches`), `web/app/(app)/page.tsx`, `web/app/(app)/discover/page.tsx`
 The upcoming query filtered `.eq('status', 'open')`, so the moment a match flipped to `full` it vanished from the feed entirely — even for players still in it.
 **Fix:** the store now fetches `status IN ('open','full')` for upcoming matches. Chosen behavior (deliberate, not CLAUDE.md's "always show Full with a badge"): a full upcoming match is only shown to players who are already participants in it — everyone else it stays hidden from, since they can't join it anyway. Applied consistently on both Home and Discover (they share `matchStore`, so Discover needed the same participant-aware filter to avoid newly surfacing other people's full matches).
 
-### MD-04 · Private matches: the invite-code join flow doesn't exist — ✅ Fixed
+### ~~MD-04 · Private matches: the invite-code join flow doesn't exist~~ — ✅ Fixed
 **Files:** `web/app/(app)/matches/[id]/page.tsx`, `web/stores/friendStore.ts` (`sendMatchInvites`), `web/app/(app)/notifications/page.tsx`
 An `invite_code` is generated at creation and shown in the share text, but there is no way to *use* it: non-participants viewing a private match just see a disabled "Invite Only" button, and there's no code-entry UI anywhere. Worse, `sendMatchInvites` to friends doesn't include the code in the notification `data`, so even an explicitly invited friend cannot join a private match.
 **Fix:** (a) the "Invite Only" disabled button is now "Enter Invite Code", which opens a small panel with a text input; entering the correct code sets a `codeVerified` flag that unlocks the normal join panel/flow. (b) `sendMatchInvites` now includes `invite_code` in the `match_invite` notification's `data`; the notifications page routes to `/matches/{id}?code={invite_code}` when present, and the match page auto-verifies against that query param on load.
@@ -199,12 +201,12 @@ The match page inserts `result_disputed` notifications, but the notifications pa
 A logged-in user who clicks a reset-password email link hits `/auth/callback`, which the proxy redirects to `/` (rule: authed users are pushed off all `/auth` routes except `/auth/reset-password`) — before the PKCE code exchange runs. The reset flow dies.
 **Fix:** also exempt `/auth/callback` from the authed-user redirect.
 
-### MD-09 · Test/dev artifacts shipped in the create wizard — ✅ Fixed
+### ~~MD-09 · Test/dev artifacts shipped in the create wizard~~ — ✅ Fixed
 **Files:** `web/features/create/lib/constants.ts`, `web/features/create/components/StepSchedule.tsx`
 The "⚡ Fill: 1 min test" button and the `1`-minute entry in `DURATIONS` were development helpers visible to every user.
 **Fix:** both are gated behind `IS_DEV` (`process.env.NODE_ENV === 'development'`) rather than deleted — they are what makes the post-match rating and result flows testable at all. `DURATIONS` omits the 1-minute option in production builds.
 
-### MD-10 · `SPORTS[match.sport]` crashes on unknown sport values + duplicated color map — ✅ Fixed
+### ~~MD-10 · `SPORTS[match.sport]` crashes on unknown sport values + duplicated color map~~ — ✅ Fixed
 **File:** `web/features/matches/components/MatchCard.tsx`
 `sport.emoji` threw if the DB ever held a sport value not in `SPORTS`, taking down the whole grid. Separately, `getSportColor` re-hardcoded every sport color inline, duplicating `SPORTS[x].color`.
 **Fix:** `SPORTS[match.sport] ?? SPORTS[SportType.Other]`, and `getSportColor` deleted in favour of `sport.color`. The card also now uses the shared `getMatchOccupancy` helper instead of its own copy of the occupancy reduce.
@@ -214,24 +216,24 @@ The "⚡ Fill: 1 min test" button and the `1`-minute entry in `DURATIONS` were d
 `playedCounts` correctly skips cancelled matches, but `matchHistory` (rendered as "Recent Matches" on profile pages) includes them — including matches auto-cancelled by `auto_cleanup_unconfirmed_matches`.
 **Fix:** filter `status !== 'cancelled'` from history (or show a "Cancelled" badge deliberately).
 
-### MD-12 · Docs/code mismatch: default rating is 2.0 in SQL, 5.0 in CLAUDE.md — ✅ Fixed
+### ~~MD-12 · Docs/code mismatch: default rating is 2.0 in SQL, 5.0 in CLAUDE.md~~ — ✅ Fixed
 **Files:** `CLAUDE.md`, `supabase/migrations/0000_baseline_schema.sql`, `shared/services/ratingService.ts`
 CLAUDE.md said player ratings default to 5.0/10; every SQL seed and the join-gate fallback used 2.0.
 **Fix:** 2.0 is correct and the docs were wrong. CLAUDE.md now says so explicitly, the baseline migration records it with a note, and the fallback is a single named constant, `DEFAULT_RATING` in `ratingService`, instead of a `2.0` literal in the match page.
 
-### MD-31 · Match detail page & cards trust stale `status`/`current_players` instead of actual occupancy — ✅ Fixed
+### ~~MD-31 · Match detail page & cards trust stale `status`/`current_players` instead of actual occupancy~~ — ✅ Fixed
 **Files:** `web/app/(app)/matches/[id]/page.tsx`, `web/components/match/MatchCard.tsx`
 The match detail page rendered `match.status` and `match.current_players` directly. Both can lag behind reality: squad-spot reservations (`extra_spots`/`extra_spots_opponent`) go through the `adjust_match_player_count` RPC, which doesn't reliably flip `matches.status` to `full` (the same drift MD-20 describes). A team actually full at 10/10 could still show an "OPEN" badge and "9/10 players". `MatchCard` had the same root problem — its "Full" badge used `match.status === 'full'` even though the adjacent "X spots left" text was already computed from actual occupancy, so a fully-held team showed "0 spots" in orange (warning) instead of "Full" in red (error).
 **Fix:** compute actual occupancy from `match_participants` (`1 + extra_spots + extra_spots_opponent` per row) everywhere fullness is displayed. On the detail page, `isFull` and the player count now use this, and the status badge shows "FULL" (derived from actual occupancy) even when the DB `status` column is still `open`. In `MatchCard`, `isFull` is now derived the same way instead of trusting `match.status`.
 
-### MD-29 · Page navigation felt frozen, prompting manual reloads — ✅ Fixed
+### ~~MD-29 · Page navigation felt frozen, prompting manual reloads~~ — ✅ Fixed
 **Files:** `web/components/layout/Navbar.tsx`, `web/hooks/useRealtime.ts`, `web/app/(app)/loading.tsx` (new), `web/components/ui/PageLoading.tsx` (new)
 Two compounding issues made in-app navigation feel broken: (1) every page under `app/(app)/` is a client component with no `loading.tsx`/pending-nav indicator anywhere, so clicks gave zero visual feedback while `proxy.ts`'s `getUser()` network round-trip and the route's RSC payload resolved — looked frozen, prompting reloads; (2) Navbar passed a new inline callback to `useNotificationRealtime` on every render, and Navbar re-renders on every route change (`usePathname`), so the notifications Realtime channel was torn down and resubscribed on every single navigation.
 **Fix:** added a shared `<PageLoading />` spinner and a `loading.tsx` on the `(app)` route group (covers all nested routes since none define a more specific one); memoized the Navbar's realtime callback with `useCallback` so the channel subscribes once.
 
 > **MD-36 – MD-53** were found by the 2026-12-05 browser QA pass (five Playwright agents against the seeded fixtures, see MD-32). Each cause is what the tester traced. Where the ticket says *suspected*, confirm it before fixing.
 
-### MD-36 · Realtime is rejected for `matches`, `match_participants` and `notifications`
+### ~~MD-36 · Realtime is rejected for `matches`, `match_participants` and `notifications`~~ — ✅ Fixed
 **Files:** `supabase/` (no publication setup anywhere), `shared/services/realtimeService.ts`
 When the channel joins, the Realtime server replies `Unable to subscribe to changes with given parameters. Please check Realtime is enabled…` for `notifications` and for the `matches` part of the `match:<id>` channel. That error takes down the whole match channel. `match_results` subscribes fine. Effects:
 - a join, leave or squad change never reaches other open tabs;
@@ -239,10 +241,10 @@ When the channel joins, the Realtime server replies `Unable to subscribe to chan
 - the Navbar badge only changes on reload.
 
 `grep -rn supabase_realtime supabase/` returns nothing, so the publication was configured by hand in the dashboard, and only for `match_results`.
-**Status:** migration written (`supabase/migrations/0002_realtime_publication.sql`), **waiting to be applied** in the SQL editor. Mark ✅ once `realtime_probe` shows all four tables subscribed.
+**Done:** `supabase/migrations/0002_realtime_publication.sql` was applied on 2026-12-08. A subscription probe now gets "Subscribed to PostgreSQL" for all four tables, where three were rejected before. Still to re-test by hand: the live checks in MD-32 §C (a join seen from another tab, the friend-request badge).
 **Fix:** add `matches`, `match_participants` and `notifications` to the `supabase_realtime` publication in a numbered migration (`ALTER PUBLICATION supabase_realtime ADD TABLE …`) so it is reproducible. Then re-test the live checks in MD-32. Several bugs below (MD-39, MD-43) are made worse by this one.
 
-### MD-37 · The Friends badge never updates live, even with realtime working — ✅ Fixed
+### ~~MD-37 · The Friends badge never updates live, even with realtime working~~ — ✅ Fixed
 **File:** `web/components/layout/Navbar.tsx` (`handleNewNotification`)
 The Navbar's realtime handler only refetches notifications. An incoming `friend_request` notification doesn't refresh `friendStore`, so `pendingInCount` only changes on mount or reload. MD-36 currently hides this.
 **Fix:** when the new notification's type is `friend_request` or `friend_accepted`, also call the friend store's fetch.
@@ -421,14 +423,14 @@ Join/leave/update flows do participant INSERT/UPDATE/DELETE then a *separate* `a
 ### MD-21 · No lint/typecheck tooling
 `package.json` has no `lint` script and no ESLint dependency (yet the code carries `eslint-disable` comments). Add ESLint (flat config) + `tsc --noEmit` script, and ideally a GitHub Actions workflow running both plus `next build` on push.
 
-### MD-22 · Duplicated UI blocks — ✅ Fixed
+### ~~MD-22 · Duplicated UI blocks~~ — ✅ Fixed
 - Ratings card → `features/profile/components/RatingsCard.tsx`, used by both the own-profile and public player pages (−42 lines on the latter). The repeated `5` unlock threshold is now `MATCHES_TO_UNLOCK_RATING`.
 - Friend-search result row → `features/friends/components/PlayerSearchRow.tsx`, inside a `PlayerSearch` component that also owns the input, skeleton and empty state, so both pages share the whole block. The debounce and the five request actions became `usePlayerSearch` and `useFriendActions`.
 - Home and Discover → shared `features/matches/components/MatchGrid.tsx`; Discover was kept (it has the search box) rather than dropped. The "hide full upcoming matches unless you're in them" filter, which was duplicated and re-implemented the occupancy maths a third time, is now `filterVisibleMatches`.
 
 Further duplication removed while in there: `PersonRow` (the avatar/name/handle row, 4 copies on the friends page alone), `EmptyState`, `SkeletonRows`, `ScoreInput` (the Home–Away entry pair, verbatim twice in the match result flow), `RateSection`/`RatePlayerRow`, `RateClosedScreen`, and `ui/BackButton` (copy-pasted across five pages).
 
-### MD-23 · Native `confirm()` dialogs — ✅ Fixed
+### ~~MD-23 · Native `confirm()` dialogs~~ — ✅ Fixed
 **Files:** `web/components/ui/ConfirmDialog.tsx`, `web/features/matches/hooks/useMatchDetail.ts`
 Leave, cancel-match and "it didn't happen" used browser `confirm()`.
 **Fix:** `useMatchDetail` holds a pending-confirmation descriptor (title, message, label, action) that the page renders as a `ConfirmDialog`, so all three flows stay in one place and each gets a real explanation instead of "Continue?".
