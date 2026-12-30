@@ -153,7 +153,7 @@ Still open after the QA pass, which could not touch SQL. Tracked as **MD-63**.
 **Venue account**
 - [x] Log in as a `venue` account; `/venues/dashboard` loads
 - [x] A `player` account is blocked from it
-- [ ] Confirm/decline a booking — needs a `bookings` row inserted by hand, since that table is empty and has no UI (MD-13) — **FAIL**: shows success and changes nothing, MD-38
+- [x] Confirm/decline a booking — needs a `bookings` row from the seeder, since the table has no UI (MD-13) — *failed in the first pass, fixed in MD-38*
 
 #### D · Deliberately left broken
 
@@ -250,11 +250,11 @@ The Navbar's realtime handler only refetches notifications. An incoming `friend_
 **Fix:** when the new notification's type is `friend_request` or `friend_accepted`, also call the friend store's fetch.
 **Done:** `subscribeToNotifications` now passes the inserted row, and the Navbar refetches friends for those two types. Declines and cancels send no notification, so the other side still needs a reload for those.
 
-### MD-38 · Venue booking Confirm/Decline shows success and changes nothing
+### ~~MD-38 · Venue booking Confirm/Decline shows success and changes nothing~~ — ✅ Fixed
 **Files:** `shared/services/venueService.ts:26`, `supabase/migrations/0000_baseline_schema.sql:370`
 `bookings` only has a SELECT RLS policy, so the venue owner's UPDATE matches 0 rows and returns no error. The service doesn't check the affected row count, so the toast says "Booking confirmed" and the row stays `pending` after reload.
 **Fix:** add an UPDATE policy letting the owner of the booking's venue change `status`, and make the service request the updated row (`.select()`) so that zero rows comes back as an error.
-**Status:** code done, waiting for the owner to apply `supabase/migrations/0003_bookings_update_policy.sql` in the SQL editor. The service now reports zero updated rows as a failure, so until then the dashboard says "Failed to update booking" instead of a false success. The migration also limits owners to the `status` column. Close this once a Confirm survives a reload.
+**Done:** `supabase/migrations/0003_bookings_update_policy.sql` was applied on 2026-12-30. It lets owners update the `status` column only, and the service now reports zero updated rows as a failure. Checked in a browser as `test_venue`: a Confirm and a Decline both survive a reload. Checked through the API: the booker, an unrelated player and another venue's owner cannot change a booking, and the owner cannot edit its notes.
 
 ### MD-39 · Out-of-order responses: the feed and the match page show stale data
 **Files:** `shared/stores/matchStore.ts` (`fetchMatches`), `web/features/matches/hooks/useMatchDetail.ts` (`loadMatch`)
@@ -378,7 +378,7 @@ MD-32 §B is still open:
 - the `[RECONSTRUCTED]` sections were never diffed against the live project.
 
 The QA pass found two real gaps that point at reconstruction drift:
-- `bookings` has no UPDATE policy (MD-38);
+- `bookings` had no UPDATE policy (MD-38, since fixed);
 - no file sets up the Realtime publication (MD-36).
 
 **Repro:** run the §B queries, then `supabase db dump --schema public -f live_schema.sql` and diff it against the baseline. Fix whichever side is wrong and remove the markers.
