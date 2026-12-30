@@ -27,8 +27,16 @@ export const createVenueService = (supabase: SupabaseClient) => ({
     bookingId: string,
     status: BookingStatus
   ): Promise<MutationResult> => {
-    const { error } = await supabase.from('bookings').update({ status }).eq('id', bookingId);
-    return { error };
+    // An UPDATE that RLS filters out affects zero rows without raising an
+    // error, so ask for the row back and treat "none" as a failure (MD-38).
+    const { data, error } = await supabase
+      .from('bookings')
+      .update({ status })
+      .eq('id', bookingId)
+      .select('id')
+      .maybeSingle();
+    if (error) return { error };
+    return { error: data ? null : { message: 'Booking not found or not yours to update' } };
   },
 });
 

@@ -33,6 +33,7 @@ const APPLY_ORDER = [
   ['match_completion_notifications.sql', 'notify_match_completion + per-match scheduling, unschedule_on_cancel'],
   ['match_confirmation.sql', 'confirmation_sent_at, send_match_confirmation_check, handle_match_completion, nightly cleanup. Supersedes the scheduling trigger above'],
   ['migrations/0002_realtime_publication.sql', 'Adds the four subscribed tables to the supabase_realtime publication (MD-36)'],
+  ['migrations/0003_bookings_update_policy.sql', 'Venue owners can update the status of bookings at their own venue (MD-38)'],
 ];
 
 const BANNER = `-- =====================================================================

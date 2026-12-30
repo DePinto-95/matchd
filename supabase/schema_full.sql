@@ -5,7 +5,7 @@
 --  Regenerate with:  node scripts/gen-schema.mjs
 --
 --  WHAT THIS IS
---  A concatenation of the 12 SQL files in supabase/, in the order
+--  A concatenation of the 13 SQL files in supabase/, in the order
 --  documented in supabase/README.md. That order is NOT filename order --
 --  applying the folder alphabetically would install OLDER versions of
 --  update_player_rating and update_elo_rating over the current ones.
@@ -57,12 +57,14 @@
 --       confirmation_sent_at, send_match_confirmation_check, handle_match_completion, nightly cleanup. Supersedes the scheduling trigger above
 --   12. migrations/0002_realtime_publication.sql
 --       Adds the four subscribed tables to the supabase_realtime publication (MD-36)
+--   13. migrations/0003_bookings_update_policy.sql
+--       Venue owners can update the status of bookings at their own venue (MD-38)
 -- =====================================================================
 
 
 
 -- #####################################################################
--- #   1/12  migrations/0000_baseline_schema.sql
+-- #   1/13  migrations/0000_baseline_schema.sql
 -- #  Enums, 13 tables, RLS, storage, the participant-count trigger, adjust_match_player_count
 -- #####################################################################
 
@@ -595,7 +597,7 @@ $$ LANGUAGE plpgsql SECURITY DEFINER;
 
 
 -- #####################################################################
--- #   2/12  migrations/0001_constrain_enum_columns.sql
+-- #   2/13  migrations/0001_constrain_enum_columns.sql
 -- #  CHECK constraints mirroring shared/enums onto the five TEXT columns
 -- #####################################################################
 
@@ -746,7 +748,7 @@ ALTER TABLE user_reports VALIDATE CONSTRAINT user_reports_reason_check;
 
 
 -- #####################################################################
--- #   3/12  rating_migration.sql
+-- #   3/13  rating_migration.sql
 -- #  match_results + RLS; elo_rating/peer_rating/elo_applied; first EMA rating logic
 -- #####################################################################
 
@@ -1085,7 +1087,7 @@ CREATE TRIGGER update_elo_rating
 
 
 -- #####################################################################
--- #   4/12  rating_precision.sql
+-- #   4/13  rating_precision.sql
 -- #  Widens the three rating columns to NUMERIC(5,3)
 -- #####################################################################
 
@@ -1115,7 +1117,7 @@ UPDATE player_ratings
 
 
 -- #####################################################################
--- #   5/12  rating_hardening.sql
+-- #   5/13  rating_hardening.sql
 -- #  Upward boost cap and rater-credibility weighting
 -- #####################################################################
 
@@ -1226,7 +1228,7 @@ $$;
 
 
 -- #####################################################################
--- #   6/12  elo_trigger_fix.sql
+-- #   6/13  elo_trigger_fix.sql
 -- #  Creates the update_elo_rating TRIGGER (the body is replaced by the next file)
 -- #####################################################################
 
@@ -1393,7 +1395,7 @@ CREATE TRIGGER update_elo_rating
 
 
 -- #####################################################################
--- #   7/12  rating_weight_by_reviews.sql
+-- #   7/13  rating_weight_by_reviews.sql
 -- #  AUTHORITATIVE update_player_rating and update_elo_rating bodies
 -- #####################################################################
 
@@ -1689,7 +1691,7 @@ UPDATE player_ratings
 
 
 -- #####################################################################
--- #   8/12  review_deadline.sql
+-- #   8/13  review_deadline.sql
 -- #  enforce_review_deadline — reviews close 7 days after kickoff
 -- #####################################################################
 
@@ -1741,7 +1743,7 @@ CREATE TRIGGER enforce_review_deadline
 
 
 -- #####################################################################
--- #   9/12  auto_resolve_results.sql
+-- #   9/13  auto_resolve_results.sql
 -- #  disputed_at, stamp_disputed_at, nightly auto_resolve_stale_results
 -- #####################################################################
 
@@ -1834,7 +1836,7 @@ SELECT cron.schedule(
 
 
 -- #####################################################################
--- #  10/12  match_completion_notifications.sql
+-- #  10/13  match_completion_notifications.sql
 -- #  notify_match_completion + per-match scheduling, unschedule_on_cancel
 -- #####################################################################
 
@@ -1969,7 +1971,7 @@ CREATE TRIGGER unschedule_on_cancel
 
 
 -- #####################################################################
--- #  11/12  match_confirmation.sql
+-- #  11/13  match_confirmation.sql
 -- #  confirmation_sent_at, send_match_confirmation_check, handle_match_completion, nightly cleanup. Supersedes the scheduling trigger above
 -- #####################################################################
 
@@ -2133,7 +2135,7 @@ SELECT cron.schedule(
 
 
 -- #####################################################################
--- #  12/12  migrations/0002_realtime_publication.sql
+-- #  12/13  migrations/0002_realtime_publication.sql
 -- #  Adds the four subscribed tables to the supabase_realtime publication (MD-36)
 -- #####################################################################
 
@@ -2195,6 +2197,59 @@ END $$;
 --   ORDER BY tablename;
 
 
+-- #####################################################################
+-- #  13/13  migrations/0003_bookings_update_policy.sql
+-- #  Venue owners can update the status of bookings at their own venue (MD-38)
+-- #####################################################################
+
 -- =====================================================================
---  End of generated schema. 12 files, 2062 source lines.
+--  0003_bookings_update_policy.sql  (MD-38)
+-- =====================================================================
+--
+--  Lets a venue owner confirm or decline bookings at their own venue.
+--
+--  bookings had RLS enabled with only a SELECT policy, so the dashboard's
+--  UPDATE matched zero rows. Postgres does not treat that as an error, so
+--  the app reported success while nothing changed.
+--
+--  RLS decides which ROWS may be updated, not which COLUMNS. On its own the
+--  policy would also let an owner rewrite booked_by, the times or the notes
+--  of a booking, so UPDATE is additionally narrowed to the status column.
+--  If a later feature needs to edit another column, extend the GRANT below.
+--
+--  service_role is untouched, so the seeder still has full access.
+--
+--  Safe to re-run, and safe on a project holding real data: it changes
+--  permissions only, no rows.
+-- =====================================================================
+
+BEGIN;
+
+DROP POLICY IF EXISTS "Venue owners can update their bookings" ON public.bookings;
+CREATE POLICY "Venue owners can update their bookings" ON public.bookings
+  FOR UPDATE TO authenticated
+  USING (
+    venue_id IN (SELECT id FROM public.venues WHERE owner_id = auth.uid())
+  )
+  WITH CHECK (
+    venue_id IN (SELECT id FROM public.venues WHERE owner_id = auth.uid())
+  );
+
+REVOKE UPDATE ON public.bookings FROM anon, authenticated;
+GRANT UPDATE (status) ON public.bookings TO authenticated;
+
+COMMIT;
+
+-- Verify the policy: should return one row, cmd = UPDATE.
+--   SELECT policyname, cmd, roles FROM pg_policies
+--   WHERE schemaname = 'public' AND tablename = 'bookings' AND cmd = 'UPDATE';
+--
+-- Verify the grant: should return exactly one row, status.
+--   SELECT column_name FROM information_schema.column_privileges
+--   WHERE table_schema = 'public' AND table_name = 'bookings'
+--     AND grantee = 'authenticated' AND privilege_type = 'UPDATE';
+
+
+-- =====================================================================
+--  End of generated schema. 13 files, 2109 source lines.
 -- =====================================================================

@@ -254,6 +254,7 @@ The Navbar's realtime handler only refetches notifications. An incoming `friend_
 **Files:** `shared/services/venueService.ts:26`, `supabase/migrations/0000_baseline_schema.sql:370`
 `bookings` only has a SELECT RLS policy, so the venue owner's UPDATE matches 0 rows and returns no error. The service doesn't check the affected row count, so the toast says "Booking confirmed" and the row stays `pending` after reload.
 **Fix:** add an UPDATE policy letting the owner of the booking's venue change `status`, and make the service request the updated row (`.select()`) so that zero rows comes back as an error.
+**Status:** code done, waiting for the owner to apply `supabase/migrations/0003_bookings_update_policy.sql` in the SQL editor. The service now reports zero updated rows as a failure, so until then the dashboard says "Failed to update booking" instead of a false success. The migration also limits owners to the `status` column. Close this once a Confirm survives a reload.
 
 ### MD-39 · Out-of-order responses: the feed and the match page show stale data
 **Files:** `shared/stores/matchStore.ts` (`fetchMatches`), `web/features/matches/hooks/useMatchDetail.ts` (`loadMatch`)

@@ -16,7 +16,7 @@ is applied by hand in the dashboard.
 
 ## Bootstrapping a fresh project
 
-`schema_full.sql` is these 12 files concatenated in the apply order below, for
+`schema_full.sql` is these 13 files concatenated in the apply order below, for
 pasting into a new project in one go. It is **generated** — regenerate it with
 `npm run gen:schema` after changing any numbered file, never hand-edit it. The
 table below stays the authoritative record of which file owns which function;
@@ -56,6 +56,7 @@ Run these in order against a fresh project:
 | 10 | `match_completion_notifications.sql` | `notify_match_completion` + per-match scheduling |
 | 11 | `match_confirmation.sql` | `confirmation_sent_at`, `send_match_confirmation_check`, `handle_match_completion`, nightly cleanup. Supersedes the scheduling trigger from step 10 |
 | 12 | `migrations/0002_realtime_publication.sql` | Adds `matches`, `match_participants`, `notifications`, `match_results` to the `supabase_realtime` publication (MD-36). Last because `match_results` only exists after step 3. Re-runnable, and safe on a live project |
+| 13 | `migrations/0003_bookings_update_policy.sql` | Lets venue owners update bookings at their own venue, `status` column only (MD-38). Re-runnable, and safe on a live project |
 
 ## Which file owns which function
 
